@@ -4,20 +4,26 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import pg from 'pg';
 import sharp from 'sharp';
-import { createApp } from '../apps/marajut/app.js';
-import { migrate } from '../apps/marajut/migrate.js';
-import { seed, seedEmails } from '../apps/marajut/seed.js';
-import { seedWorkday } from '../apps/marajut/demo-workday.js';
-import { createInquiry } from '../apps/marajut/inquiries.js';
-import { updateDispatch } from '../apps/marajut/dispatch.js';
-import { enqueue, messagingMode, processNext, simulator } from '../apps/marajut/outbox.js';
-import { normalizeSimulation } from '../apps/marajut/inbound-adapter.js';
-import { processInbound } from '../apps/marajut/inbound.js';
-import { processAccountMail } from '../apps/marajut/mail.js';
-import { midtrans } from '../apps/marajut/payments.js';
+import { createApp } from '../apps/merajut/app.js';
+import { migrate } from '../apps/merajut/migrate.js';
+import { seed, seedEmails } from '../apps/merajut/seed.js';
+import { seedWorkday } from '../apps/merajut/demo-workday.js';
+import { createInquiry } from '../apps/merajut/inquiries.js';
+import { digest, startSession, token } from '../apps/merajut/identity.js';
+import { updateDispatch } from '../apps/merajut/dispatch.js';
+import { enqueue, messagingMode, processNext, simulator } from '../apps/merajut/outbox.js';
+import { normalizeSimulation } from '../apps/merajut/inbound-adapter.js';
+import { processInbound } from '../apps/merajut/inbound.js';
+import { processAccountMail } from '../apps/merajut/mail.js';
+import { midtrans } from '../apps/merajut/payments.js';
 import { createServer } from 'node:http';
-import { decideQuote, expireQuotes, issueQuote } from '../apps/marajut/quotes.js';
-import { retentionSweep } from '../apps/marajut/maintenance.js';
+import { decideQuote, expireQuotes, issueQuote } from '../apps/merajut/quotes.js';
+import { retentionSweep } from '../apps/merajut/maintenance.js';
+import { dispatchSettings } from '../apps/merajut/whatsapp-config.js';
+import { dispatchPanel } from '../apps/merajut/whatsapp-dispatch.js';
+import { mockDispatchGateway, openwaGateway } from '../apps/merajut/whatsapp-gateway.js';
+import { finishDispatch, processDispatch } from '../apps/merajut/whatsapp-worker.js';
+import { processDispatchInbox } from '../apps/merajut/whatsapp-inbox.js';
 
 function browserClient(base) {
   const cookies = new Map();
@@ -28,7 +34,7 @@ function browserClient(base) {
       if (body) {
         headers['content-type'] ??= 'application/json';
         headers.origin ??= base;
-        headers['x-csrf-token'] ??= cookies.get('marajut_csrf') ?? '';
+        headers['x-csrf-token'] ??= cookies.get('merajut_csrf') ?? '';
       }
       const response = await fetch(base + path, { method: body ? 'POST' : 'GET',
         body: Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined, headers, redirect: 'manual' });
@@ -49,7 +55,7 @@ test('Live messaging cannot be selected', () => {
 });
 
 async function isolatedDatabase(t) {
-  assert.equal(process.env.MARAJUT_ENV, 'test', 'Run in the isolated test environment documented in README.');
+  assert.equal(process.env.MERAJUT_ENV, 'test', 'Run in the isolated test environment documented in README.');
   const schema = 'test_' + randomBytes(12).toString('hex');
   const administration = new pg.Pool();
   await administration.query(`CREATE SCHEMA "${schema}"`);
@@ -72,6 +78,47 @@ async function serve(t,pool,options) {
   t.after(() => new Promise(resolve=>server.close(resolve)));
   return base;
 }
+
+test('Merajut name upgrade preserves fixture identity, proof links and active sessions', async t => {
+  const {pool} = await isolatedDatabase(t);
+  await migrate(pool);
+  const password = randomBytes(20).toString('hex');
+  await seed(pool,password);
+  const previous = 'customer@marajut.test';
+  const {rows:[customer]} = await pool.query(`UPDATE users SET email=$1 WHERE email=$2
+    RETURNING id,password_digest`,[previous,seedEmails.customer]);
+  const code = token();
+  const {rows:[proof]} = await pool.query(`INSERT INTO account_challenges(purpose,email,user_id,code_digest,expires_at)
+    VALUES('recovery',$1,$2,$3,now()+interval '10 minutes') RETURNING id`,[previous,customer.id,digest(code)]);
+  const session = await startSession(pool,customer.id);
+  const {rows:[occupied]} = await pool.query(`INSERT INTO users(email,display_name,password_digest,role,verified_at)
+    VALUES('occupied@marajut.test','Satu',$1,'customer',now()),('occupied@merajut.test','Dua',$1,'customer',now())
+    RETURNING id,email`,[customer.password_digest]);
+
+  await pool.query("DELETE FROM schema_migrations WHERE name='013_merajut_brand.sql'");
+  await migrate(pool);
+  await migrate(pool);
+  assert.deepEqual((await pool.query('SELECT id,password_digest FROM users WHERE email=$1',[seedEmails.customer])).rows[0],customer);
+  assert.equal((await pool.query('SELECT email FROM account_challenges WHERE id=$1',[proof.id])).rows[0].email,seedEmails.customer);
+  assert.equal((await pool.query('SELECT email FROM users WHERE id=$1',[occupied.id])).rows[0].email,occupied.email);
+
+  const base = await serve(t,pool);
+  const client = browserClient(base);
+  await client.request('/api/v1/session');
+  assert.equal((await client.request('/akun/periksa',{body:{code}})).existing,true);
+  await client.request('/api/v1/session',{body:{email:previous,password}});
+  assert.equal((await client.request('/api/v1/session')).user.id,customer.id);
+  await client.request('/api/v1/session',{body:{email:occupied.email,password}});
+  assert.equal((await client.request('/api/v1/session')).user.id,occupied.id);
+
+  const csrf = token();
+  const legacyHeaders = {cookie:`marajut_session=${session}; marajut_csrf=${csrf}`};
+  assert.equal((await fetch(base+'/api/v1/session',{headers:legacyHeaders}).then(res=>res.json())).user.id,customer.id);
+  const signedOut = await fetch(base+'/api/v1/session/logout',{method:'POST',headers:{...legacyHeaders,
+    origin:base,'x-csrf-token':csrf,'content-type':'application/json'},body:'{}'});
+  assert.equal(signedOut.status,200);
+  assert.equal((await fetch(base+'/api/v1/session',{headers:legacyHeaders}).then(res=>res.json())).user,null);
+});
 
 test('Express and PostgreSQL workflow', async t => {
   const {pool,schema}=await isolatedDatabase(t);
@@ -111,9 +158,9 @@ test('Express and PostgreSQL workflow', async t => {
     await customer.request('/api/v1/messages/preference', { body: { enabled: true } });
   });
 
-  await t.test('Marajut offers a local chat destination only when intake is enabled', async () => {
+  await t.test('Merajut offers a local chat destination only when intake is enabled', async () => {
     const home = await client.request('/', { raw: true });
-    assert.match(home, /Marajut/);
+    assert.match(home, /Merajut/);
     assert.match(home, /Buka simulasi WhatsApp/);
     const chatLogin = await client.request('/login?next=%2Fworkspace%2Fintake', { raw:true });
     assert.match(chatLogin, /name="next" value="\/workspace\/intake"/);
@@ -203,6 +250,7 @@ test('Express and PostgreSQL workflow', async t => {
 
   await t.test('legal order transitions and event history persist across pools', async () => {
     const path = '/api/v1/provider/orders/' + orderId + '/transitions';
+    await customer.request('/api/v1/orders/' + orderId + '/review', { body: { rating: 5 }, status: 409 });
     await tailor.request(path, { body: { action: 'complete', revision: 1 }, status: 409 });
     await foreignTailor.request(path, { body: { action: 'start', revision: 1 }, status: 404 });
     await tailor.request(path, { body: { action: 'start', revision: 1 } });
@@ -224,6 +272,55 @@ test('Express and PostgreSQL workflow', async t => {
     assert.match(page, /Detail pesanan/);
     assert.match(page, /Versi sebelumnya/);
     assert.doesNotMatch(page, /payment successful/i);
+  });
+
+  await t.test('completed service feedback is private, unique and tied to the assigned tailor', async () => {
+    const review = '/api/v1/orders/' + orderId + '/review';
+    const reply = '/api/v1/provider/orders/' + orderId + '/review/reply';
+    const url = '/requests/' + requestId;
+    const body = { rating: 5, comment: 'Rapi & nyaman <uji>' };
+    await foreignCustomer.request(review, { body, status: 404 });
+    await customer.request(review, { body: { rating: 6 }, status: 422 });
+    await customer.request(review, { body, status: 201 });
+    await customer.request(review, { body, status: 409 });
+    await foreignTailor.request(reply, { body: { reply: 'Bukan pesanan saya.' }, status: 404 });
+    assert.doesNotMatch(await foreignTailor.request('/workspace/ulasan', { raw: true }), /Rapi/);
+    assert.match(await tailor.request('/workspace/ulasan', { raw: true }), /Rapi &amp; nyaman &lt;uji&gt;/);
+    await tailor.request(reply, { body: { reply: 'Terima kasih atas masukannya.' } });
+    await tailor.request(reply, { body: { reply: 'Tanggapan duplikat' }, status: 409 });
+    assert.match(await customer.request(url, { raw: true }), /Terima kasih atas masukannya/);
+    assert.match(await customer.request('/akun/notifikasi', { raw: true }), /Mitra menanggapi ulasan Anda/);
+    assert.doesNotMatch(await client.request('/penjahit/jahit-rina', { raw: true }), /Rapi &amp; nyaman/);
+  });
+
+  await t.test('a business photo is normalized and accessible only through authorized profiles', async () => {
+    const manager = browserClient(base);
+    await manager.request('/api/v1/session');
+    await manager.request('/api/v1/session', { body: { email: seedEmails.operator, password } });
+    const { rows: [business] } = await pool.query("SELECT id FROM businesses WHERE slug='jahit-rina'");
+    const managed = '/api/v1/management/partners/' + business.id + '/photo';
+    const own = '/api/v1/provider/profile/photo';
+    const published = '/penjahit/jahit-rina/foto';
+    const photo = await sharp({ create: { width: 10, height: 14, channels: 3, background: '#512746' } })
+      .png().toBuffer();
+    const upload = (body, status) => ({ body, status, headers: { 'content-type': 'image/png' }, raw: true });
+    await pool.query('UPDATE businesses SET published=false WHERE id=$1', [business.id]);
+    try {
+      await customer.request(managed, { status: 403 });
+      await manager.request(managed, upload(photo, 204));
+      await client.request(published, { raw: true, status: 404 });
+      await foreignTailor.request(own, { status: 404 });
+      const privateCopy = await tailor.request(own, { raw: 'bytes' });
+      assert.equal((await sharp(privateCopy).metadata()).format, 'jpeg');
+      await tailor.request(own, upload(Buffer.from('invalid photo'), 422));
+      await pool.query('UPDATE businesses SET published=true WHERE id=$1', [business.id]);
+      assert.deepEqual(await client.request(published, { raw: 'bytes' }), privateCopy);
+      assert.match(await client.request('/penjahit/jahit-rina', { raw: true }), /Foto usaha Jahit Rina/);
+      await tailor.request(own + '/remove', { body: {} });
+      await client.request(published, { raw: true, status: 404 });
+    } finally {
+      await pool.query('UPDATE businesses SET published=true WHERE id=$1', [business.id]);
+    }
   });
 
   await t.test('duplicate intents, retry, failure, and lost responses preserve the order', async () => {
@@ -557,7 +654,7 @@ test('Express and PostgreSQL workflow', async t => {
   await t.test('a verified guest claims one request and its private photo; recovery revokes sessions',async() => {
     const guest=browserClient(base);
     const outsider=browserClient(base);
-    const email='guest-pilot@marajut.test';
+    const email='guest-pilot@merajut.test';
     await guest.request('/api/v1/session');
     await outsider.request('/api/v1/session');
     const draft={...createRequest(),email,quantity:2};
@@ -576,7 +673,7 @@ test('Express and PostgreSQL workflow', async t => {
     assert.equal(request.photos.length,1);
     await details(foreignTailor,claim.inquiryId,404);
     const recovery=await outsider.request('/akun/lupa',{body:{email},status:202});
-    assert.deepEqual(await outsider.request('/akun/lupa',{body:{email:'absent@marajut.test'},status:202}),recovery);
+    assert.deepEqual(await outsider.request('/akun/lupa',{body:{email:'absent@merajut.test'},status:202}),recovery);
     const reset=await getProof(email,'recovery');
     const replacement=password+'2';
     await outsider.request('/akun/konfirmasi',{body:{code:reset,password:replacement}});
@@ -588,7 +685,7 @@ test('Express and PostgreSQL workflow', async t => {
 
   await t.test('manager invites, publishes and revokes one tailor with an audit trail',async() => {
     const newTailor=browserClient(base);
-    const email='new-tailor@marajut.test';
+    const email='new-tailor@merajut.test';
     await customer.request('/api/v1/management',{status:403});
     const invite={name:'Jahit Uji',area:'Semarang Timur',description:'Permak pakaian untuk uji coba.',email,password};
     await operator.request('/api/v1/management/invites',{body:{...invite,password:'wrong'},status:403});
@@ -620,7 +717,7 @@ test('Express and PostgreSQL workflow', async t => {
     assert.equal(await expireQuotes(pool),1);
     const expired=await details(customer,id);
     assert.equal(expired.inquiry.status,'EXPIRED');
-    assert.equal(expired.events.at(-1).actor,'Sistem Marajut');
+    assert.equal(expired.events.at(-1).actor,'Sistem Merajut');
     const active=await newQuote(tailor,id,25000,expired.inquiry.revision);
     const accepted=await customer.request('/api/v1/quotes/'+active.id+'/decisions',{body:{decision:'ACCEPTED',version:2}});
     const path='/api/v1/provider/orders/'+accepted.orderId;
@@ -712,8 +809,29 @@ test('admin dispatch, reassignment, fitting and verified website payment', async
   const prefix='/api/v1/management';
   await post(guest,'/mitra/daftar',profile,202);
   await post(guest,'/mitra/daftar',profile,202);
+
+  const invitePath='/pengelola/mitra/baru/whatsapp';
+  assert.match(await page(admin,'/pengelola/mitra/baru'),/Minta data lewat WhatsApp/);
+  await submit(customer,invitePath,{number:'0812 3456 7892'},403);
+  await submit(tailor,invitePath,{number:'0812 3456 7892'},403);
+  const invalidInvite=await submit(admin,invitePath,{number:'0812-invalid'},422);
+  assert.match(invalidInvite,/Masukkan nomor WhatsApp yang valid/);
+  assert.doesNotMatch(invalidInvite,/href="https:\/\/wa.me\//);
+  const preview=await submit(admin,invitePath,{number:'0812 3456 7892'},200);
+  const link=new URL(preview.match(/href="(https:\/\/wa\.me\/[^"\s]+)"/)[1]);
+  assert.equal(link.pathname,'/6281234567892');
+  const formText=link.searchParams.get('text');
+  assert.match(formText,/Nomor WhatsApp untuk pesanan: \+6281234567892/);
+  assert.match(formText,/\*2\. LAYANAN\*[\s\S]*Harga awal[\s\S]*Perkiraan durasi/);
+  assert.match(formText,/Setuju profil dan layanan ditampilkan[\s\S]*Setuju menerima pesan koordinasi pesanan/);
+  assert.match(formText,/Contoh pengisian layanan/);
+  assert.match(preview,/name="whatsapp"[^>]*value="\+6281234567892"/);
+  assert.equal((await pool.query('SELECT id FROM businesses WHERE whatsapp=$1',['6281234567892'])).rowCount,0);
+
   const manual=await post(admin,prefix+'/partners',{...profile,name:'Mitra tambahan',whatsapp:'081234567892'},201);
-  assert.match(await page(admin,'/pengelola/mitra/'+manual.id),/Mitra tambahan/);
+  assert.match(await page(admin,'/pengelola/mitra/'+manual.id),/Mitra tambahan[\s\S]*Marketplace[\s\S]*Draf/);
+  const existingInvite=await submit(admin,invitePath,{number:'+62 812 3456 7892'},200);
+  assert.ok(existingInvite.includes(`href="/pengelola/mitra/${manual.id}">Mitra tambahan</a>`));
   const pending=(await admin.request(prefix)).shops.filter(b=>b.whatsapp==='6281234567890');
   assert.equal(pending.length,1);
   const shop=pending[0];
@@ -787,7 +905,7 @@ test('admin dispatch, reassignment, fitting and verified website payment', async
   const change=(action,revision,status=200,detail)=>post(admin,prefix+'/orders/'+orderId+'/transitions',{action,revision,detail},status);
   await post(customer,checkout,{},409);
   assert.match(await submit(customer,checkout,{},409),
-    /id="pembayaran"[\s\S]*Harga disepakati[\s\S]*Tagihan tersedia setelah admin menandai jahitan siap/);
+    /id="pembayaran"[\s\S]*Harga disepakati[\s\S]*Tagihan tersedia setelah jahitan ditandai siap/);
   await post(other,fitting,{action:'request',revision:1,note:'Sabtu pagi.'},404);
   assert.equal((await post(customer,fitting,{action:'request',revision:1,note:'Sabtu pagi.'})).fittingState,'REQUESTED');
   await post(admin,fitting,{action:'propose',revision:1,fittingAt:'2099-02-09T09:00',fittingPlace:'Studio uji'},409);
@@ -970,4 +1088,522 @@ test('admin follow-up prioritizes actionable orders across search and pages', as
   await admin.request(appointment, { body: { action: 'done', revision: fitting.revision+4 } });
   assert.equal((await byOrder(complainant.inquiry_id)).counts['follow-up'], 0);
   assert.equal((await byOrder(fitting.inquiry_id)).queue[0].follow_up_priority, 3);
+});
+
+test('RFC-0004 dispatch authorization, queue recovery and signed replies', async t => {
+  const {pool} = await isolatedDatabase(t);
+  await migrate(pool);
+  const password = randomBytes(20).toString('hex');
+  await seed(pool,password);
+  const groupChat = '120363000000000001@g.us';
+  const phone = '6281200000001';
+  const directChat = phone+'@c.us';
+  const secret = randomBytes(32).toString('hex');
+  const settings = dispatchSettings({MERAJUT_ENV:'test',DISPATCH_WHATSAPP_MODE:'mock',
+    OPENWA_GROUP_CHAT_ID:groupChat,OPENWA_WEBHOOK_SECRET:secret});
+  const sender = mockDispatchGateway();
+  const base = await serve(t,pool,{dispatch:settings});
+  const [admin,customer,tailor] = [browserClient(base),browserClient(base),browserClient(base)];
+  for (const [client,email] of [[admin,seedEmails.operator],[customer,seedEmails.customer],[tailor,seedEmails.provider]]) {
+    await client.request('/api/v1/session');
+    await client.request('/api/v1/session',{body:{email,password}});
+  }
+  const {rows:[service]} = await pool.query(`SELECT s.id,s.business_id,s.name FROM services s JOIN businesses b ON b.id=s.business_id
+    WHERE b.slug='jahit-rina' ORDER BY s.name LIMIT 1`);
+  await pool.query('UPDATE businesses SET whatsapp=$2 WHERE id=$1',[service.business_id,phone]);
+  const newRequest = async () => (await customer.request('/api/v1/inquiries',{status:201,body:{
+    key:randomUUID(),serviceId:service.id,quantity:2,description:'PRIVATE-ORDER-NOTE',fitNotes:'PRIVATE-MEASUREMENTS',desiredDate:'2099-12-10'
+  }})).id;
+  const requestId = await newRequest();
+  const path = id => '/api/v1/management/inquiries/'+id+'/whatsapp-dispatches';
+  const permission = '/api/v1/management/partners/'+service.business_id+'/whatsapp-permission';
+  const partnerPage = () => admin.request('/pengelola/mitra/'+service.business_id,{raw:true});
+  const consentChecked = /name="confirmed" value="yes" checked/;
+  const groupChecked = /name="groupMember" value="yes" checked/;
+  const approval = {action:'grant',version:0,evidence:'Synthetic consent fixture',confirmed:'yes'};
+  const preview = async (id,channel) => (await admin.request(path(id))).previews.find(item=>item.channel===channel);
+  const approve = (id,body,status=202) => admin.request(path(id),{body,status});
+  assert.match((await preview(requestId,'partner')).reason,/Persetujuan/);
+  await customer.request(path(requestId),{status:403});
+  await tailor.request(path(requestId),{status:403});
+  await customer.request('/pengelola/whatsapp',{raw:true,status:403});
+  await tailor.request('/pengelola/whatsapp',{raw:true,status:403});
+  const beforeApproval = await partnerPage();
+  assert.doesNotMatch(beforeApproval,consentChecked);
+  assert.match(beforeApproval,/name="groupMember" value="yes" disabled/);
+  await admin.request('/api/v1/management/whatsapp/group-permission',{body:approval});
+  const alias = '73520000000000@lid';
+  await admin.request(permission,{body:{...approval,groupMember:'yes',senderAlias:alias}});
+  const approvedPage = await partnerPage();
+  assert.match(approvedPage,consentChecked);
+  assert.match(approvedPage,groupChecked);
+  assert.match(await admin.request('/pengelola/operasional',{raw:true}),consentChecked);
+  const group = await preview(requestId,'group');
+  const partner = await preview(requestId,'partner');
+  assert.equal(group.reason,null);
+  assert.equal(partner.reason,null);
+  assert.match(partner.masked,/0001$/);
+  assert.match(partner.text,/2099-12-10/);
+  const reference = requestId.slice(0,8).toUpperCase();
+  assert.ok(group.text.includes('```\n'+reference+'\n```'));
+  assert.match(partner.text,/Bersedia menerima pesanan: YA \/ TIDAK[\s\S]*Harga tetap \(Rp\):/);
+  assert.match(partner.text,/\*Contoh pengisian\*\n[\s\S]*> Harga tetap \(Rp\): Rp50\.000/);
+  assert.doesNotMatch(partner.text,/Status penawaran|KONFIRMASI\*\n|Dari Web ke Chat/);
+  assert.doesNotMatch(group.text,/Harga tetap \(Rp\)/);
+  assert.doesNotMatch(group.text+partner.text,/PRIVATE-|6281200000001/);
+  const page = await admin.request('/requests/'+requestId,{raw:true});
+  assert.match(page,/Konfirmasi kirim/);
+  assert.match(page,/Simulasi WhatsApp/);
+  await tailor.request(path(requestId),{body:partner,status:403});
+  const replies = await Promise.all([approve(requestId,group),approve(requestId,group)]);
+  assert.equal(replies[0].id,replies[1].id);
+  assert.equal(replies.filter(result=>result.replayed).length,1);
+  await approve(requestId,partner,409);
+  const direct = await approve(requestId,await preview(requestId,'partner'));
+  assert.equal(await processDispatch(pool,settings,sender),true);
+  assert.equal(await processDispatch(pool,settings,sender),true);
+  assert.equal(await processDispatch(pool,settings,sender),false);
+
+  const callback = async (event,data,{key=randomUUID(),sessionId=settings.sessionId,signature,status=204,timestamp=new Date().toISOString()}={}) => {
+    const body = Buffer.from(JSON.stringify({event,data,timestamp,idempotencyKey:key,sessionId}));
+    await admin.request('/webhooks/openwa',{body,status,raw:true,headers:{'x-openwa-signature':signature ||
+      'sha256='+createHmac('sha256',secret).update(body).digest('hex')}});
+  };
+  const outbound = {chatId:directChat,messageId:'mock-'+direct.id};
+  await callback('message.ack',{...outbound,status:'read'},{signature:'wrong',status:401});
+  await callback('message.ack',{...outbound,status:'read'},{sessionId:'other-session'});
+  await callback('message.ack',{...outbound,status:'read'},{timestamp:'2000-01-01T00:00:00Z'});
+  await callback('message.ack',{...outbound,status:'read'},{key:'read'});
+  await callback('message.ack',{...outbound,status:'read'},{key:'read'});
+  await callback('message.ack',{...outbound,chatId:alias,status:'delivered'});
+  await callback('message.failed',outbound);
+  const reply = {id:'reply-1',chatId:alias,from:alias,type:'text',fromMe:false,timestamp:Math.floor(Date.now()/1000),
+    body:requestId.slice(0,8)+' <em>tersedia</em>'};
+  await callback('message.received',reply);
+  await callback('message.received',reply);
+  await callback('message.received',{...reply,id:'reply-2',body:'Referensi belum diketahui'});
+  await callback('message.received',{...reply,id:'reply-3',from:'6281200000999@c.us',body:'DROP-UNAPPROVED-SENDER'});
+  await callback('message.received',{...reply,id:'reply-4',fromMe:true,body:'DROP-OWN-MESSAGE'});
+  for (let count=0; await processDispatchInbox(pool); count++) assert.ok(count<10);
+  const history = await admin.request(path(requestId));
+  assert.equal(history.history.find(job=>job.id===direct.id).delivery_level,3);
+  assert.equal(history.history.find(job=>job.id===direct.id).state,'SENT');
+  assert.equal(history.replies.length,1);
+  assert.equal(history.followups.some(item=>item.purpose==='group_taken'),false);
+  const repliedPage = await admin.request('/requests/'+requestId,{raw:true});
+  assert.match(repliedPage,/Balasan WhatsApp diterima/);
+  assert.match(repliedPage,/href="#balasan-whatsapp">Tinjau balasan/);
+  assert.match(repliedPage,/id="balasan-whatsapp"[\s\S]*&lt;em&gt;tersedia&lt;\/em&gt;[\s\S]*value="AVAILABLE">Penjahit bersedia/);
+  assert.doesNotMatch(repliedPage,/id="editor-penawaran"/);
+  assert.doesNotMatch(await customer.request('/requests/'+requestId,{raw:true}),/Riwayat WhatsApp|tersedia&lt;|Balasan WhatsApp diterima/);
+  const customerPath = '/requests/'+requestId;
+  const receive = async (id,body,chatId=alias) => {
+    await callback('message.received',{...reply,id,body,chatId,author:alias,timestamp:Math.floor(Date.now()/1000)});
+    assert.equal(await processDispatchInbox(pool),true);
+  };
+  const filledForm = template => template
+    .replace('Bersedia menerima pesanan: YA / TIDAK','Bersedia menerima pesanan: YA')
+    .replace('Harga tetap (Rp):','Harga tetap (Rp): Rp50.000')
+    .replace('Perkiraan selesai (tanggal):','Perkiraan selesai (tanggal): 11/12/2099')
+    .replace('Estimasi durasi (hari):','Estimasi durasi (hari): 4')
+    .replace('Perlu fitting: YA / TIDAK','Perlu fitting: YA')
+    .replace('Catatan fitting:','Catatan fitting: Datang untuk pengukuran')
+    .replace('Cara serah terima: AMBIL / KIRIM','Cara serah terima: KIRIM')
+    .replace('Catatan tambahan:','Catatan tambahan: Jahitan dikirim setelah pembayaran terverifikasi.');
+  await receive('quote-first-contact',filledForm(partner.text));
+  const firstReplyPage = await admin.request(customerPath,{raw:true});
+  assert.match(firstReplyPage,/Mitra sudah mengirim penawaran/);
+  assert.doesNotMatch(firstReplyPage,/id="editor-penawaran"/);
+  const {rows:[manager]} = await pool.query('SELECT id,role,true AS manager FROM users WHERE email=$1',[seedEmails.operator]);
+  const readPanel = () => dispatchPanel(pool,manager,requestId,settings);
+  await admin.request('/api/v1/management/inquiries/'+requestId+'/dispatch',{
+    body:{revision:history.previews[0].revision,state:'AVAILABLE'}
+  });
+  const groupJobs = () => readPanel().then(panel => panel.history.filter(job=>job.purpose==='group_taken'));
+  const [taken] = await groupJobs();
+  assert.equal(taken.state,'QUEUED');
+  assert.equal(taken.context_key,replies[0].id);
+  assert.equal(taken.recipient,groupChat);
+  assert.match(taken.rendered_text,/PESANAN SUDAH DIAMBIL[\s\S]*\bchat pribadi\b/);
+  assert.ok(taken.rendered_text.includes('```\n'+reference+'\n```'));
+  assert.doesNotMatch(taken.rendered_text,/PRIVATE-|6281200000001|Jahit Rina|Rp50/);
+  await assert.rejects(updateDispatch(pool,manager,requestId,{revision:taken.approved_revision,state:'AVAILABLE'},settings),/sudah dicatat/);
+  await assert.rejects(updateDispatch(pool,manager,requestId,{revision:taken.approved_revision,state:'GROUP'},settings),/sudah diambil/);
+  assert.equal(await processDispatch(pool,settings,sender),true);
+  assert.equal(await processDispatch(pool,settings,sender),false);
+  assert.deepEqual((await groupJobs()).map(job=>job.state),['SENT']);
+  const quotePage = await admin.request('/requests/'+requestId,{raw:true});
+  assert.match(quotePage,/id="editor-penawaran"/);
+  assert.match(quotePage,/href="#editor-penawaran">Susun penawaran/);
+  assert.match(quotePage,/id="editor-penawaran"[\s\S]*Balasan WhatsApp dari Jahit Rina[\s\S]*Harga tetap \(Rp\): Rp50\.000/);
+  assert.match(quotePage,/name="itemPrice"[^>]*value="50000"/);
+  assert.match(quotePage,/Mitra meminta fitting/);
+  assert.match(quotePage,/Kabari grup pesanan sudah diambil · Diterima gateway/);
+  assert.doesNotMatch(quotePage,/Balasan WhatsApp diterima|Bagikan ke grup WhatsApp/);
+  const followups = async () => (await readPanel()).followups;
+  const draft = async purpose => (await followups()).find(message=>message.purpose===purpose);
+  const sendFollowup = async purpose => {
+    const message = await draft(purpose);
+    assert.ok(message, purpose);
+    assert.equal(message.reason,null);
+    assert.equal(message.channel,'partner');
+    assert.equal(message.recipient,directChat);
+    assert.doesNotMatch(message.text,/PRIVATE-|Studio uji|50000|6281200000001/);
+    const saved = await approve(requestId,message);
+    assert.equal(await processDispatch(pool,settings,sender),true);
+    assert.equal((await readPanel()).history.find(job=>job.id===saved.id).state,'SENT');
+    return saved.id;
+  };
+  const quoteRequest = await draft('quote_request');
+  assert.ok(quoteRequest.text.includes(`📋 *Referensi:* ${reference}`));
+  assert.match(quoteRequest.text,/Bersedia menerima pesanan: YA\n/);
+  await approve(requestId,{...quoteRequest,channel:'group'},409);
+  const requested = await sendFollowup('quote_request');
+  assert.match((await draft('quote_request')).reason,/sudah tercatat/);
+  const form = `KODE: ${reference}
+ITEM: Permak dua celana | 2 | 20000
+ITEM: Penyesuaian pola | 1 | 10000
+SELESAI: 2099-12-11
+BERLAKU: 36
+SERAH_TERIMA: KIRIM
+FITTING: 2099-12-10 10:00
+LOKASI_FITTING: Studio uji
+CATATAN: Jahitan dikirim setelah pembayaran terverifikasi.`;
+  await receive('quote-code-only',reference);
+  assert.equal((await readPanel()).quoteReply.reply.dispatch_id,direct.id);
+  await receive('quote-group',form,groupChat);
+  assert.equal((await readPanel()).quoteReply.reply.dispatch_id,direct.id);
+  assert.equal((await readPanel()).replies.find(item=>item.provider_message_id==='quote-group').dispatch_id,replies[0].id);
+  await receive('quote-wrong-reference',form.replace(reference,reference==='00000000' ? 'FFFFFFFF' : '00000000'));
+  assert.equal((await readPanel()).quoteReply.reply.dispatch_id,direct.id);
+  await receive('quote-invalid',filledForm(quoteRequest.text).replace('Rp50.000','Rp50,00'));
+  assert.match(await admin.request(customerPath,{raw:true}),/Balasan formulir WhatsApp belum bisa diisikan/);
+  assert.equal((await readPanel()).quoteReply.draft,null);
+  await receive('quote-only-example',quoteRequest.text.replace('Perlu fitting: YA / TIDAK','Perlu fitting: YA')
+    .replace('Cara serah terima: AMBIL / KIRIM','Cara serah terima: AMBIL'));
+  assert.equal((await readPanel()).quoteReply.draft,null);
+  const declined = partner.text.replace('Bersedia menerima pesanan: YA / TIDAK','Bersedia menerima pesanan: TIDAK');
+  await receive('quote-declined',declined);
+  assert.equal((await readPanel()).quoteReply.declined,true);
+  assert.equal((await readPanel()).quoteReply.draft,null);
+  await receive('quote-no-fitting',form.replace('2099-12-10 10:00','TIDAK').replace('Studio uji','-'));
+  const withoutFitting = (await readPanel()).quoteReply.draft;
+  assert.equal(withoutFitting.fittingAt,'');
+  assert.equal(withoutFitting.fittingPlace,'');
+  assert.equal(withoutFitting.items.length,2);
+  await receive('quote-compact',`REF: ${reference}\nTERIMA: YA\nHARGA: 50000\nSELESAI: 2099-12-11\nDURASI_HARI: 4\nFITTING: YA\nCATATAN_FITTING: Datang untuk pengukuran\nCATATAN: Bahan dibawa pelanggan\nSTATUS: AJUKAN`);
+  assert.equal((await readPanel()).quoteReply.fittingPending,true);
+  await receive('quote-complete',filledForm(quoteRequest.text)
+    .replace('*Contoh pengisian*','Contoh pengisian')
+    .replaceAll('\n> ','\n')
+    .replace('Jadwal fitting (WIB):','Jadwal fitting (WIB): 10/12/2099 10:00')
+    .replace('Lokasi fitting:','Lokasi fitting: Studio uji'));
+  await receive('quote-regular-message',`Terima kasih ${reference}`);
+  const imported = (await readPanel()).quoteReply;
+  assert.equal(imported.reply.dispatch_id,requested);
+  const fields = imported.draft;
+  assert.deepEqual(fields.items,[{name:service.name,quantity:1,unitPrice:50000}]);
+  const filledPage = await admin.request(customerPath,{raw:true});
+  assert.match(filledPage,/Formulir terisi dari balasan WhatsApp mitra/);
+  assert.match(filledPage,/name="itemPrice"[^>]*value="50000"/);
+  assert.match(filledPage,/name="eta" value="2099-12-11"/);
+  assert.match(filledPage,/name="validHours" value="48"/);
+  assert.match(filledPage,/<option value="delivery" selected>/);
+  assert.match(filledPage,/name="fittingAt" value="2099-12-10T10:00"/);
+  assert.match(filledPage,/name="fittingPlace"[^>]*value="Studio uji"/);
+  assert.match(filledPage,/name="terms"[^>]*>Jahitan dikirim setelah pembayaran terverifikasi\./);
+  assert.doesNotMatch(await customer.request(customerPath,{raw:true}),/Studio uji|Penyesuaian pola|Formulir terisi/);
+  assert.equal((await customer.request('/api/v1/inquiries/'+requestId)).quotes.length,0);
+  const post = new URLSearchParams({revision:fields.revision,eta:fields.eta,validHours:fields.validHours,
+    handover:fields.handover,fittingAt:fields.fittingAt,fittingPlace:fields.fittingPlace,terms:fields.terms});
+  for (const item of fields.items) {
+    post.append('itemName',item.name);
+    post.append('itemQuantity',item.quantity);
+    post.append('itemPrice',item.unitPrice);
+  }
+  await admin.request('/api/v1/management/inquiries/'+requestId+'/quotes',{status:303,raw:true,
+    body:Buffer.from(post.toString()),headers:{'content-type':'application/x-www-form-urlencoded'}});
+  const {rows:[outgoingQuote]} = await pool.query('SELECT id,version,amount FROM quotes WHERE inquiry_id=$1',[requestId]);
+  assert.equal(outgoingQuote.amount,50000);
+  assert.equal(await draft('quote_request'),undefined);
+  const sharedPage = await admin.request(customerPath,{raw:true});
+  assert.ok(sharedPage.includes('id="quote-share-link">'+base+customerPath));
+  assert.match(sharedPage,/Salin tautan penawaran/);
+  assert.doesNotMatch(await customer.request(customerPath,{raw:true}),/quote-share-link|&lt;em&gt;tersedia&lt;/);
+  const visitor = browserClient(base);
+  const redirect = await visitor.request(customerPath,{raw:true,status:302});
+  assert.ok(redirect.includes('/login?next='+encodeURIComponent(customerPath)));
+  const login = await visitor.request('/login?next='+encodeURIComponent(customerPath),{raw:true});
+  assert.ok(login.includes('name="next" value="'+customerPath+'"'));
+  await visitor.request('/api/v1/session',{body:{email:seedEmails.otherCustomer,password}});
+  await visitor.request(customerPath,{raw:true,status:404});
+  const inbox = await admin.request('/pengelola/whatsapp',{raw:true});
+  assert.match(inbox,/Referensi belum diketahui/);
+  assert.doesNotMatch(inbox,/DROP-UNAPPROVED-SENDER|DROP-OWN-MESSAGE/);
+
+  const accepted = await customer.request('/api/v1/quotes/'+outgoingQuote.id+'/decisions',{
+    body:{version:outgoingQuote.version,decision:'ACCEPTED'}
+  });
+  const orderPath = '/api/v1/management/orders/'+accepted.orderId+'/transitions';
+  const order = async () => (await customer.request('/api/v1/inquiries/'+requestId)).order;
+  const transition = async (action,detail) => admin.request(orderPath,{body:{action,revision:(await order()).revision,detail}});
+  const startWork = await draft('start_work');
+  assert.match(startWork.text,/\*Perkiraan selesai:\* 11 Des 2099\n[\s\S]*Pelanggan telah menyetujui/);
+  assert.ok(startWork.text.includes('```\n'+reference+'\nSiap mulai: DD/MM/YYYY\n```'));
+  assert.ok(startWork.text.includes('```\n'+reference+'\nUsulan mulai: DD/MM/YYYY\nCatatan:'));
+  const fittingNotice = await draft('fitting');
+  assert.match(fittingNotice.text,/\*Jadwal fitting:\* .* WIB/);
+  assert.ok(fittingNotice.text.includes('```\n'+reference+'\nSaya siap untuk jadwal fitting tersebut.\n```'));
+  assert.ok(fittingNotice.text.includes('```\n'+reference+'\nUsulan fitting: DD/MM/YYYY HH:mm WIB\n```'));
+  await sendFollowup('fitting');
+  const staleStart = await approve(requestId,await draft('start_work'));
+  await transition('start');
+  await processDispatch(pool,settings,{...sender,send:async()=>assert.fail('Outdated start message must not be sent')});
+  assert.equal((await readPanel()).history.find(job=>job.id===staleStart.id).state,'CANCELLED');
+  const progressPage = await admin.request(customerPath,{raw:true});
+  assert.match(progressPage,/<strong>MERAJUT — KABAR PENGERJAAN<\/strong>/);
+  assert.match(progressPage,/<strong>Perkiraan selesai:<\/strong> 11 Des 2099/);
+  assert.ok(progressPage.includes('<pre><code>'+reference+'\nJahitan sudah siap.</code></pre>'));
+  await sendFollowup('work_update');
+  assert.equal(await draft('overdue'),undefined);
+  await pool.query("UPDATE orders SET eta=(now() AT TIME ZONE 'Asia/Jakarta')::date WHERE id=$1",[accepted.orderId]);
+  assert.equal(await draft('overdue'),undefined);
+  await pool.query("UPDATE orders SET eta=(now() AT TIME ZONE 'Asia/Jakarta')::date-1 WHERE id=$1",[accepted.orderId]);
+  assert.match((await draft('overdue')).text,/sudah terlewati[\s\S]*Perkiraan selesai terbaru: DD\/MM\/YYYY/);
+  await sendFollowup('overdue');
+  assert.equal(await draft('work_update'),undefined);
+  await admin.request('/api/v1/orders/'+accepted.orderId+'/fitting',{body:{action:'done',revision:(await order()).revision}});
+  await transition('ready');
+  assert.equal(await draft('paid'),undefined);
+  assert.equal(await draft('handover'),undefined);
+  assert.match((await draft('await_payment')).text,/MENUNGGU PEMBAYARAN[\s\S]*Baik, saya tunggu konfirmasi admin/);
+  await sendFollowup('await_payment');
+  await customer.request('/api/v1/orders/'+accepted.orderId+'/checkout',{body:{}});
+  const payment = (await order()).payment;
+  await admin.request('/api/v1/payments/'+payment.id+'/check',{body:{action:'confirm'}});
+  assert.match((await draft('paid')).text,/simulasi telah ditandai lunas/);
+  assert.equal(await draft('await_payment'),undefined);
+  await sendFollowup('paid');
+  assert.match((await draft('handover')).text,/Jadwal pengiriman: DD\/MM\/YYYY HH:mm WIB/);
+  await sendFollowup('handover');
+  await transition('ship','Kurir uji dan catatan privat');
+  assert.match((await draft('handover')).text,/Pengiriman sudah tercatat/);
+  await sendFollowup('handover');
+  await transition('complete');
+  assert.match((await draft('handover')).text,/Serah terima sudah dicatat selesai/);
+  const finishedNotice = await sendFollowup('handover');
+  await callback('message.received',{...reply,id:'reply-complete',timestamp:Math.floor(Date.now()/1000),body:requestId.slice(0,8)+' terima kasih'});
+  await processDispatchInbox(pool);
+  const completedPanel = await readPanel();
+  assert.equal(completedPanel.replies.find(item=>item.provider_message_id==='reply-complete').dispatch_id,finishedNotice);
+  assert.equal(completedPanel.history.find(job=>job.id===requested).purpose,'quote_request');
+  assert.match(await admin.request(customerPath,{raw:true}),/Tindak lanjut WhatsApp mitra/);
+  assert.doesNotMatch(await customer.request(customerPath,{raw:true}),/Tindak lanjut WhatsApp mitra|terima kasih/);
+
+  const retryRequest = await newRequest();
+  const retry = await approve(retryRequest,await preview(retryRequest,'partner'));
+  await processDispatch(pool,settings,{...sender,ready:async()=>({outcome:'retry',reason:'SESSION_OFFLINE'})});
+  let job = (await admin.request(path(retryRequest))).history[0];
+  assert.equal(job.state,'RETRY_WAIT');
+  assert.equal(job.attempts,1);
+  await pool.query('UPDATE whatsapp_dispatches SET next_attempt_at=now() WHERE id=$1',[retry.id]);
+  await processDispatch(pool,settings,{...sender,send:async intent=>{
+    assert.equal(intent.id,retry.id);
+    assert.equal(intent.rendered_text,job.rendered_text);
+    return {outcome:'review',reason:'GATEWAY_OUTCOME_UNKNOWN'};
+  }});
+  job = (await admin.request(path(retryRequest))).history[0];
+  assert.equal(job.state,'NEEDS_REVIEW');
+  await admin.request(path(retryRequest)+'/'+retry.id+'/review',{body:{revision:job.approved_revision+1,disposition:'unsent',reason:'Verified absence in the fixture chat'}});
+  assert.equal((await admin.request(path(retryRequest))).history[0].state,'CANCELLED');
+
+  const recoveryRequest = await newRequest();
+  const recovery = await approve(recoveryRequest,await preview(recoveryRequest,'group'));
+  const staleLease = randomUUID();
+  await pool.query(`UPDATE whatsapp_dispatches SET state='SENDING',attempts=1,lease_token=$2,lease_until=now()-interval '1 second' WHERE id=$1`,[recovery.id,staleLease]);
+  const staleJob = (await admin.request(path(recoveryRequest))).history[0];
+  await processDispatch(pool,settings,sender);
+  assert.equal((await admin.request(path(recoveryRequest))).history[0].attempts,1);
+  assert.equal(await finishDispatch(pool,staleJob,{outcome:'failed'}),undefined);
+  await receive('group-only-availability',`${recoveryRequest.slice(0,8)} tersedia`,groupChat);
+  await updateDispatch(pool,manager,recoveryRequest,{revision:staleJob.approved_revision+1,state:'AVAILABLE'},settings);
+  const groupOnly = await dispatchPanel(pool,manager,recoveryRequest,settings);
+  assert.equal(groupOnly.replies.length,1);
+  assert.equal(groupOnly.followups.some(item=>item.purpose==='group_taken'),false);
+  assert.equal(groupOnly.history.some(item=>item.purpose==='group_taken'),false);
+  const uncertainRequest = await newRequest();
+  const uncertain = await approve(uncertainRequest,await preview(uncertainRequest,'group'));
+  await pool.query(`UPDATE whatsapp_dispatches SET state='SENDING',attempt_started_at=now(),lease_until=now()-interval '1 second' WHERE id=$1`,[uncertain.id]);
+  assert.equal(await processDispatch(pool,settings,sender),false);
+  assert.equal((await admin.request(path(uncertainRequest))).history[0].state,'NEEDS_REVIEW');
+
+  const revokedRequest = await newRequest();
+  await approve(revokedRequest,await preview(revokedRequest,'partner'));
+  await admin.request('/api/v1/management/whatsapp/pause',{body:{action:'pause',reason:'Pause synthetic approvals'}});
+  assert.equal(await processDispatch(pool,settings,sender),false);
+  assert.match((await preview(revokedRequest,'group')).reason,/dijeda/);
+  await admin.request('/api/v1/management/whatsapp/group-permission',{body:{...approval,version:1}});
+  const staleMembershipPage = await partnerPage();
+  assert.match(staleMembershipPage,consentChecked);
+  assert.doesNotMatch(staleMembershipPage,groupChecked);
+  await admin.request(permission,{body:{action:'revoke',version:1,evidence:'Synthetic withdrawal'}});
+  const revokedPage = await partnerPage();
+  assert.doesNotMatch(revokedPage,consentChecked);
+  assert.doesNotMatch(revokedPage,groupChecked);
+  await admin.request('/api/v1/management/whatsapp/pause',{body:{action:'resume',reason:'Resume synthetic approvals'}});
+  await processDispatch(pool,settings,{...sender,send:async()=>assert.fail('Revoked destination cannot be sent')});
+  assert.equal((await admin.request(path(revokedRequest))).history[0].state,'CANCELLED');
+});
+
+test('verified WhatsApp replies advance only eligible order stages and update the customer view', async t => {
+  const {pool} = await isolatedDatabase(t);
+  await migrate(pool);
+  const password = randomBytes(20).toString('hex');
+  await seed(pool,password);
+  const secret = randomBytes(32).toString('hex');
+  const groupChat = '120363000000000002@g.us';
+  const phone = '6281200000002';
+  const directChat = phone+'@c.us';
+  const settings = dispatchSettings({MERAJUT_ENV:'test',DISPATCH_WHATSAPP_MODE:'mock',
+    OPENWA_GROUP_CHAT_ID:groupChat,OPENWA_WEBHOOK_SECRET:secret});
+  const base = await serve(t,pool,{dispatch:settings});
+  const [admin,customer,other,tailor] = [browserClient(base),browserClient(base),browserClient(base),browserClient(base)];
+  for (const [client,email] of [[admin,seedEmails.operator],[customer,seedEmails.customer],
+    [other,seedEmails.otherCustomer],[tailor,seedEmails.provider]]) {
+    await client.request('/api/v1/session');
+    await client.request('/api/v1/session',{body:{email,password}});
+  }
+  const {rows:[service]} = await pool.query(`SELECT s.id,s.business_id FROM services s
+    JOIN businesses b ON b.id=s.business_id WHERE b.slug='jahit-rina' ORDER BY s.name LIMIT 1`);
+  await pool.query('UPDATE businesses SET whatsapp=$2 WHERE id=$1',[service.business_id,phone]);
+  const permission = {action:'grant',version:0,evidence:'Synthetic consent fixture',confirmed:'yes'};
+  await admin.request('/api/v1/management/whatsapp/group-permission',{body:permission});
+  await admin.request('/api/v1/management/partners/'+service.business_id+'/whatsapp-permission',{body:{...permission,groupMember:'yes'}});
+  const inquiry = await customer.request('/api/v1/inquiries',{status:201,body:{
+    key:randomUUID(),serviceId:service.id,description:'Permak pakaian untuk pengujian.',requestedHandover:'delivery'
+  }});
+  const path = '/api/v1/management/inquiries/'+inquiry.id;
+  const versionPath = '/api/v1/inquiries/'+inquiry.id+'/order-version';
+  const panel = () => admin.request(path+'/whatsapp-dispatches');
+  for (const channel of ['group','partner']) {
+    const preview = (await panel()).previews.find(item=>item.channel===channel);
+    await admin.request(path+'/whatsapp-dispatches',{status:202,body:preview});
+    assert.equal(await processDispatch(pool,settings,mockDispatchGateway()),true);
+  }
+  const revision = (await panel()).previews[0].revision;
+  await admin.request(path+'/dispatch',{body:{revision,state:'AVAILABLE'}});
+  const quote = await admin.request(path+'/quotes',{status:201,body:{revision:revision+1,amount:50000,
+    eta:'2099-12-11',validHours:48,handover:'delivery',fittingAt:'2099-12-10T10:00',fittingPlace:'Studio uji',
+    terms:'Pakaian dikirim setelah proses selesai.'}});
+  const {orderId} = await customer.request('/api/v1/quotes/'+quote.id+'/decisions',{body:{version:quote.version,decision:'ACCEPTED'}});
+  const customerPath = '/requests/'+inquiry.id;
+  const detail = () => customer.request('/api/v1/inquiries/'+inquiry.id);
+  const reference = inquiry.id.slice(0,8).toUpperCase();
+  const initial = await customer.request(versionPath);
+  await other.request(versionPath,{status:404});
+  await tailor.request(versionPath,{status:403});
+  assert.ok((await customer.request(customerPath,{raw:true})).includes(`data-order-version="${initial.version}"`));
+
+  const timestamp = Math.floor(Date.now()/1000)+10;
+  async function reply(message, {id=randomUUID(),chatId=directChat,at=timestamp,handled=true} = {}) {
+    const body=Buffer.from(JSON.stringify({event:'message.received',sessionId:settings.sessionId,
+      timestamp:new Date().toISOString(),idempotencyKey:randomUUID(),data:{id,chatId,from:directChat,author:directChat,
+        type:'text',fromMe:false,timestamp:at,body:reference+'\n'+message}}));
+    await admin.request('/webhooks/openwa',{body,status:204,raw:true,headers:{
+      'x-openwa-signature':'sha256='+createHmac('sha256',secret).update(body).digest('hex')}});
+    assert.equal(await processDispatchInbox(pool,{settings}),handled);
+  }
+  await reply('Sudah mulai.',{chatId:groupChat});
+  await reply('Belum sudah mulai.');
+  assert.deepEqual(await customer.request(versionPath),initial);
+  await reply('Siap mulai: 01/12/2099');
+  assert.equal((await detail()).order.status,'CONFIRMED');
+  assert.match(await customer.request(customerPath,{raw:true}),/Rencana mulai dari mitra[\s\S]*1 Des 2099/);
+  const startId = randomUUID();
+  await reply('Sudah mulai.',{id:startId});
+  await reply('Sudah mulai.',{id:startId,handled:false});
+  assert.equal((await detail()).order.status,'IN_PROGRESS');
+  const unread = '/api/v1/notifications/unread';
+  const inbox = '/akun/notifikasi';
+  assert.equal((await other.request(unread)).count, 0);
+  assert.equal((await customer.request(unread)).count, 4);
+  assert.match(await customer.request(inbox,{raw:true}), /Pesanan mulai dikerjakan/);
+  await customer.request('/api/v1/notifications/read',{body:{}});
+  assert.equal((await customer.request(unread)).count, 0);
+  await reply('Tidak bisa lanjut.',{at:timestamp-1});
+  assert.equal((await detail()).order.tailor_blocked,false);
+  await reply('Progres: jahit\nPerkiraan selesai: 12/12/2099');
+  assert.match(await customer.request(customerPath,{raw:true}),/Penjahitan · Perkiraan terbaru dari mitra 12 Des 2099/);
+  await reply('Tidak bisa lanjut.\nCatatan: INFORMASI-PRIBADI-MITRA');
+  await reply('Jahitan sudah siap.');
+  let current = await detail();
+  assert.equal(current.order.status,'IN_PROGRESS');
+  assert.equal(current.order.tailor_blocked,true);
+  const blockedPage = await customer.request(customerPath,{raw:true});
+  assert.match(blockedPage,/Pesanan tertunda/);
+  assert.doesNotMatch(blockedPage,/INFORMASI-PRIBADI-MITRA/);
+  const alerts = await customer.request(inbox,{raw:true});
+  assert.match(alerts,/Mitra melaporkan kendala/);
+  assert.doesNotMatch(alerts,/INFORMASI-PRIBADI-MITRA/);
+  assert.match(await admin.request('/pengelola?filter=follow-up',{raw:true}),/Tindak lanjuti kendala mitra/);
+  await admin.request('/api/v1/management/orders/'+orderId+'/transitions',{
+    body:{action:'resume',revision:current.order.revision}
+  });
+  await reply('Usulan fitting: 09/12/2099 11:30 WIB');
+  assert.equal((await detail()).order.fitting_state,'PROPOSED');
+  await reply('Fitting selesai.');
+  await reply('Jahitan sudah siap.');
+  current = await detail();
+  assert.equal(current.order.fitting_state,'PROPOSED');
+  assert.equal(current.order.status,'IN_PROGRESS');
+  await customer.request('/api/v1/orders/'+orderId+'/fitting',{body:{action:'confirm',revision:current.order.revision}});
+  await reply('Fitting selesai.');
+  assert.equal((await detail()).order.fitting_state,'DONE');
+  await reply('Jahitan sudah siap.');
+  assert.equal((await detail()).order.status,'READY');
+  await reply('Paket sudah dikirim.');
+  assert.equal((await detail()).order.shipped_at,null);
+  await customer.request('/api/v1/orders/'+orderId+'/checkout',{body:{}});
+  await admin.request('/api/v1/payments/'+(await detail()).order.payment.id+'/check',{body:{action:'confirm'}});
+  await reply('Pelanggan sudah menerima pesanan.');
+  assert.equal((await detail()).order.status,'READY');
+  await reply('Paket sudah dikirim.');
+  assert.ok((await detail()).order.shipped_at);
+  await reply('Pelanggan sudah menerima pesanan.');
+  current = await detail();
+  assert.equal(current.order.status,'COMPLETED');
+  assert.match(await customer.request(inbox,{raw:true}), /Pesanan selesai/);
+  assert.equal(current.events.filter(item=>item.kind==='ORDER_UPDATED' && item.new_status==='IN_PROGRESS').length,1);
+  assert.notEqual((await customer.request(versionPath)).version,initial.version);
+  assert.ok((await panel()).replies.some(item=>item.correlation==='ORDER_UPDATE_REVIEW_REQUIRED'));
+});
+
+test('OpenWA adapter uses the scoped session, idempotency header, and conservative outcomes', async t => {
+  const recorded = [];
+  const sessionId = randomUUID();
+  const intent = {id:randomUUID(),recipient:'6281200000001@c.us',rendered_text:'Synthetic dispatch'};
+  let response = [201,{messageId:'A1B2'}];
+  const server = createServer(async (req,res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    recorded.push({path:req.url,headers:req.headers,body});
+    const [status,data] = req.method==='GET' ? [200,{status:'ready'}] : response;
+    res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(data));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(() => new Promise(resolve=>server.close(resolve)));
+  const gateway = openwaGateway({sessionId,baseUrl:'http://127.0.0.1:'+server.address().port,apiKey:'fixture'});
+  assert.equal((await gateway.ready()).outcome,'ready');
+  assert.deepEqual(await gateway.send(intent),{outcome:'sent',messageId:'A1B2'});
+  assert.equal(recorded[1].path,'/api/sessions/'+sessionId+'/messages/send-text');
+  assert.equal(recorded[1].headers['idempotency-key'],intent.id);
+  assert.equal(recorded[1].headers['x-api-key'],'fixture');
+  assert.deepEqual(JSON.parse(recorded[1].body),{chatId:intent.recipient,text:intent.rendered_text});
+  response=[429,{code:'SEND_PACING_LIMITED',retryAfterSeconds:60}];
+  assert.deepEqual(await gateway.send(intent),{outcome:'retry',reason:'SEND_PACING_LIMITED',retryAfter:60});
+  response=[409,{code:'IDEMPOTENCY_KEY_IN_PROGRESS'}];
+  assert.equal((await gateway.send(intent)).outcome,'review');
+  response=[201,{}];
+  assert.equal((await gateway.send(intent)).outcome,'review');
 });

@@ -1,0 +1,51 @@
+<% const dispatchPath='/api/v1/management/inquiries/'+inquiry.id+'/dispatch';
+const group = whatsapp.previews.find(preview=>preview.channel==='group').text;
+const direct = whatsapp.followups.find(preview=>preview.channel==='partner')?.text || whatsapp.previews.find(preview=>preview.channel==='partner').text;
+const isWaiting = ['NEW','CONTACTED','UNAVAILABLE'].includes(journey.key);
+const canAnnounce = open && inquiry.dispatch_state!=='AVAILABLE';
+const lastPost=events.findLast(item => item.kind==='GROUP_POSTED');
+%>
+<section class="card workflow-card" id="koordinasi" tabindex="-1">
+  <div class="section-caption"><div><h2>Koordinasi penjahit</h2><p class="muted"><%= inquiry.business %> · <%= statusLabel(inquiry.dispatch_state) %></p></div></div>
+  <%- include('whatsapp-dispatch') %>
+  <% if (open) { %>
+    <% if (awaitingReplyDecision) { %><p class="muted">Jika mitra yang ditugaskan sudah menyanggupi pekerjaan, pilih <strong>Penjahit bersedia</strong> untuk menyusun penawaran.</p><% } %>
+    <% if (isWaiting || inquiry.status==='NEEDS_DETAILS') { %>
+      <form class="dispatch-actions" method="post" action="<%= dispatchPath %>">
+        <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="revision" value="<%= inquiry.revision %>">
+        <% if (inquiry.dispatch_state!=='CONTACTED' && inquiry.dispatch_state!=='AVAILABLE') { %>
+          <button class="secondary" name="state" value="CONTACTED">Catat sudah dihubungi</button>
+        <% } %>
+        <% if (inquiry.dispatch_state!=='AVAILABLE') { %><button name="state" value="AVAILABLE">Penjahit bersedia</button><% } %>
+        <% if (inquiry.dispatch_state!=='UNAVAILABLE') { %><button class="secondary" name="state" value="UNAVAILABLE" data-confirm="Permintaan perlu dialihkan ke penjahit lain." data-confirm-title="Catat penjahit berhalangan?" data-confirm-action="Ya, catat" data-confirm-icon="cancel" data-confirm-tone="danger">Penjahit berhalangan</button><% } %>
+      </form>
+    <% } else { %>
+      <details class="form-disclosure"><summary>Penjahit berhalangan</summary>
+        <p>Catat perubahan kesediaan untuk membuka pilihan penjahit pengganti.<% if (journey.key==='QUOTED') { %> Penawaran saat ini akan ditarik.<% } %></p>
+        <form method="post" action="<%= dispatchPath %>">
+          <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="revision" value="<%= inquiry.revision %>">
+          <button class="secondary" name="state" value="UNAVAILABLE" data-confirm="Permintaan perlu dialihkan ke penjahit lain." data-confirm-title="Catat penjahit berhalangan?" data-confirm-action="Ya, catat" data-confirm-icon="cancel" data-confirm-tone="danger">Catat penjahit berhalangan</button>
+        </form>
+      </details>
+    <% } %>
+    <div class="activity-line">
+      <% if (canAnnounce) { %>
+        <form method="post" action="<%= dispatchPath %>">
+          <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="revision" value="<%= inquiry.revision %>">
+          <button class="quiet" name="state" value="GROUP">Catat sudah dibagikan ke grup</button>
+        </form>
+      <% } %>
+      <% if (lastPost) { %><small class="muted">Terakhir dibagikan <%= dateTime(lastPost.created_at) %></small><% } %>
+    </div>
+  <% } %>
+  <div class="actions">
+    <% if (contacts.whatsapp) { %>
+      <a class="button <%= journey.key==='NEW' && !awaitingReplyDecision?'':'secondary' %>" target="_blank" rel="noreferrer" href="https://wa.me/<%= contacts.whatsapp %>?text=<%= encodeURIComponent(direct) %>"><%- include('icon',{name:'chat'}) %> WhatsApp pribadi mitra <span class="sr-only">(tab baru)</span></a>
+    <% } else { %>
+      <a class="button secondary" href="/pengelola/mitra/<%= inquiry.business_id %>">Lengkapi WhatsApp mitra</a>
+    <% } %>
+    <% if (canAnnounce) { %>
+      <a class="button secondary" target="_blank" rel="noreferrer" href="https://wa.me/?text=<%= encodeURIComponent(group) %>">Bagikan ke grup WhatsApp <span class="sr-only">(tab baru)</span></a>
+    <% } %>
+  </div>
+</section>

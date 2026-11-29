@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { seedEmails } from '../apps/marajut/seed.js';
+import { seedEmails } from '../apps/merajut/seed.js';
 import { previewBrowserOptions } from './preview-auth.js';
 
 const origin = new URL(process.env.APP_ORIGIN ?? 'http://127.0.0.1:' + (process.env.APP_PORT ?? '3100'));
@@ -15,8 +15,11 @@ const browser = await chromium.launch(process.env.BROWSER_CHANNEL ? { channel: p
 async function confirmAction(page) {
   const ok = page.locator('dialog[data-confirm-dialog][open] [data-confirm-ok]');
   await ok.waitFor();
-  await ok.click();
-  await page.locator('dialog[data-confirm-dialog]').and(page.locator(':not([open])')).waitFor({ state: 'attached' });
+  const [response] = await Promise.all([
+    page.waitForResponse(result => result.request().isNavigationRequest() && result.request().method() === 'POST'),
+    ok.click()
+  ]);
+  assert.equal(response.status(), 303, 'Confirmed form should save before the next browser reload.');
 }
 const customer = await browser.newPage({ ...pageOptions, viewport: { width: 390, height: 844 } });
 const tailor = await browser.newPage({ ...pageOptions, viewport: { width: 1366, height: 900 } });
@@ -44,7 +47,7 @@ try {
   await customer.getByRole('link', { name: 'Buka simulasi WhatsApp' }).click();
   await customer.getByText('Masuk untuk mencoba simulasi WhatsApp.', {exact:false}).waitFor();
   await signIn(customer, seedEmails.otherCustomer, '**/workspace/intake');
-  assert.match(await customer.title(), /Simulasi WhatsApp · Marajut/);
+  assert.match(await customer.title(), /Simulasi WhatsApp · Merajut/);
   await customer.getByLabel('Pesan pelanggan').fill('Hello, I need help repairing a seam.');
   await customer.getByRole('button', { name: 'Kirim pesan simulasi' }).click();
   const choice = customer.getByLabel('Penjahit dan layanan');

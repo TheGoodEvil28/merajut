@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
-import { seedEmails } from '../apps/marajut/seed.js';
+import { seedEmails } from '../apps/merajut/seed.js';
 import { previewBrowserOptions } from './preview-auth.js';
 
 const base = new URL(process.env.APP_ORIGIN ?? 'http://localhost:' + (process.env.APP_PORT ?? '3100'));
@@ -17,8 +17,11 @@ const browser = await chromium.launch(process.env.BROWSER_CHANNEL ? { channel: p
 async function confirmAction(page) {
   const ok = page.locator('dialog[data-confirm-dialog][open] [data-confirm-ok]');
   await ok.waitFor();
-  await ok.click();
-  await page.locator('dialog[data-confirm-dialog]').and(page.locator(':not([open])')).waitFor({ state: 'attached' });
+  const [response] = await Promise.all([
+    page.waitForResponse(result => result.request().isNavigationRequest() && result.request().method() === 'POST'),
+    ok.click()
+  ]);
+  assert.equal(response.status(), 303, 'Confirmed form should save before the next browser reload.');
 }
 const customer = await browser.newPage({ ...pageOptions, viewport: { width: 360, height: 844 } });
 const tailor = await browser.newPage({ ...pageOptions, viewport: { width: 1366, height: 900 } });
@@ -48,7 +51,7 @@ async function signIn(page, email, destination = '**/workspace') {
   await page.waitForURL(destination);
   if (base.protocol === 'https:') {
     const cookies = await page.context().cookies(base.origin);
-    const session = cookies.find(cookie => cookie.name === 'marajut_session');
+    const session = cookies.find(cookie => cookie.name === 'merajut_session');
     assert.ok(session?.secure && session.httpOnly, 'HTTPS sign-in must set a secure session cookie.');
   }
 }
@@ -57,7 +60,7 @@ try {
   await customer.goto('/');
   await customer.getByRole('heading', { name: 'Layanan jahit di sekitar Anda' }).waitFor();
   await customer.evaluate(() => document.fonts.ready);
-  const brand = customer.getByRole('link', { name: 'Beranda Marajut' });
+  const brand = customer.getByRole('link', { name: 'Beranda Merajut' });
   const signInLink = customer.getByRole('link', { name: 'Masuk', exact: true });
   for (const width of [320, 360, 768, 1366]) {
     await customer.setViewportSize({ width, height: 844 });
@@ -164,6 +167,21 @@ try {
   await tailor.getByRole('img', { name: 'Foto referensi 1' }).waitFor();
   assert.equal(await tailor.getByRole('button',{name:'Kirim penawaran'}).count(),0);
   await signIn(admin,seedEmails.operator,'**/pengelola');
+  await admin.goto('/pengelola/mitra');
+  await admin.getByRole('link',{name:'Kelola Jahit Rina'}).click();
+  const partnerPath = new URL(admin.url()).pathname;
+  const businessPhoto = admin.locator('#business-photo');
+  await businessPhoto.locator('input[type="file"]').setInputFiles({ name:'usaha-uji.png', mimeType:'image/png', buffer:photo });
+  await businessPhoto.getByRole('button',{name:/Unggah foto usaha|Ganti foto usaha/}).click();
+  await businessPhoto.getByRole('img',{name:'Foto usaha Jahit Rina'}).waitFor();
+  await admin.goto('/penjahit/jahit-rina');
+  assert.equal(await admin.getByRole('img',{name:'Foto usaha Jahit Rina'}).evaluate(
+    async image => { await image.decode(); return image.naturalWidth; }),20);
+  await admin.goto(partnerPath);
+  await businessPhoto.getByRole('button',{name:'Hapus foto usaha'}).click();
+  await confirmAction(admin);
+  await businessPhoto.getByRole('button',{name:'Unggah foto usaha'}).waitFor();
+  await admin.goto('/pengelola');
   const deskFilters = admin.getByRole('navigation',{name:'Filter pesanan'});
   const compactDesk = admin.locator('[data-desk-filter-menu]');
   if (screenshotDir) await admin.screenshot({ path: screenshotDir + '/admin-board.png', fullPage: true });
@@ -183,6 +201,11 @@ try {
   await customer.getByLabel('Jawaban untuk admin').fill('Panjang akhir 90 cm.');
   await customer.getByRole('button', { name: 'Kirim jawaban' }).click();
   await admin.reload();
+  if (process.env.DISPATCH_WHATSAPP_MODE==='mock') {
+    await admin.getByRole('link',{name:'Tindak lanjut WhatsApp mitra',exact:true}).click();
+    assert.equal(new URL(admin.url()).hash,'#tindak-lanjut-whatsapp');
+    await admin.locator('[data-whatsapp-purpose="quote_request"]').getByText('Minta penawaran dari mitra',{exact:true}).waitFor();
+  }
   await admin.getByLabel(/Harga satuan/).first().fill('15000');
   await admin.getByRole('button', { name: 'Tambah rincian' }).click();
   await admin.getByLabel(/Rincian baris 2/).fill('Benang');
@@ -201,6 +224,18 @@ try {
   await admin.getByLabel('Rincian pengerjaan dan pengambilan').fill('Pendekkan celana. Kurir mengantar setelah pelanggan membayar.');
   await admin.getByRole('button', { name: 'Kirim penawaran' }).click(); await confirmAction(admin);
   await admin.getByRole('heading', { name: 'Penawaran harga' }).waitFor();
+
+  await admin.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:base.origin});
+  await admin.getByRole('button',{name:'Salin tautan penawaran'}).click();
+  await admin.getByText('Tautan disalin.',{exact:true}).waitFor();
+  const quoteLink = await admin.evaluate(()=>navigator.clipboard.readText());
+  assert.equal(quoteLink, new URL(requestPath,base.origin).href);
+  const quoteRecipient = await browser.newPage(pageOptions);
+  await quoteRecipient.goto(quoteLink);
+  assert.equal(new URL(quoteRecipient.url()).searchParams.get('next'),requestPath);
+  await signIn(quoteRecipient,seedEmails.customer,'**'+requestPath);
+  await quoteRecipient.getByRole('button',{name:'Setujui penawaran',exact:true}).waitFor();
+  await quoteRecipient.close();
 
   await customer.goto('/workspace');
   const attention = customer.locator('.order-group').filter({ has: customer.getByRole('heading', { name: /Perlu tindakan Anda/ }) });
@@ -233,7 +268,17 @@ try {
   await customer.getByRole('button',{name:'Setujui jadwal fitting'}).click();
   await admin.reload();
   await admin.getByRole('button',{name:'Catat fitting selesai'}).click(); await confirmAction(admin);
+  const inboxLink = customer.getByRole('link',{name:/^Notifikasi(?:,|$)/});
+  await inboxLink.click();
+  await customer.getByRole('button',{name:'Tandai semua dibaca'}).click();
+  await customer.goto('/workspace');
+  const unread = customer.locator('[data-notification-count]');
+  await unread.waitFor({state:'hidden'});
   await admin.getByRole('button',{name:'Mulai pengerjaan'}).click(); await confirmAction(admin);
+  await unread.waitFor();
+  await inboxLink.click();
+  await customer.getByRole('link',{name:'Pesanan mulai dikerjakan'}).first().waitFor();
+  assert.equal(await customer.getByRole('link',{name:'Pesanan mulai dikerjakan'}).first().getAttribute('href'),requestPath);
   await admin.getByRole('button',{name:'Tandai jahitan siap'}).click(); await confirmAction(admin);
   await customer.goto('/workspace');
   await attention.locator('a[href="' + requestPath + '"]').getByText('Buka pembayaran').click();
@@ -258,6 +303,22 @@ try {
   await admin.locator('.workflow-heading .status').getByText('Pesanan selesai',{exact:true}).waitFor();
   await customer.reload();
   assert.equal(await customer.locator('.journey .done').count(),5);
+  const reviewText = 'Hasil jahitan rapi. Uji ' + requestPath.split('/').at(-1).slice(0,8);
+  await customer.getByLabel('Nilai layanan').selectOption('5');
+  await customer.getByLabel('Masukan untuk mitra (opsional)').fill(reviewText);
+  await customer.getByRole('button',{name:'Kirim ulasan'}).click();
+  await customer.locator('#service-review').getByText(reviewText,{exact:true}).waitFor();
+  await tailor.goto('/workspace/ulasan');
+  const recentFeedback = tailor.getByRole('listitem').filter({hasText:reviewText});
+  await recentFeedback.getByRole('link',{name:'Lihat pesanan dan tanggapi'}).click();
+  await tailor.getByLabel('Tanggapan untuk pelanggan').fill('Terima kasih atas ulasannya.');
+  await tailor.getByRole('button',{name:'Kirim tanggapan'}).click();
+  await tailor.locator('#service-review').getByText('Terima kasih atas ulasannya.',{exact:true}).waitFor();
+  await admin.goto(partnerPath+'/ulasan');
+  await admin.getByText(reviewText,{exact:true}).waitFor();
+  await inboxLink.click();
+  await customer.getByRole('link',{name:'Mitra menanggapi ulasan Anda'}).first().click();
+  await customer.locator('#service-review').getByText('Terima kasih atas ulasannya.',{exact:true}).waitFor();
   for (const width of [320,375,768]) {
     await customer.setViewportSize({width,height:844});
     assert.equal(await customer.evaluate(()=>document.documentElement.scrollWidth),width);
