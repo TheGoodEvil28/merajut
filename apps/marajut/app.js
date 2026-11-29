@@ -121,6 +121,10 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
   app.use('/assets/vendor/lenis', express.static(fileURLToPath(new URL('../../node_modules/lenis/dist/', import.meta.url)), {
     index: false, dotfiles: 'ignore', lerp: 0.06
   }));
+  // Intro.js (AGPL-3.0) powers the customer's first-visit tour on "Pesanan Saya".
+  app.use('/assets/vendor/intro', express.static(fileURLToPath(new URL('../../node_modules/intro.js/minified/', import.meta.url)), {
+    index: false, dotfiles: 'ignore'
+  }));
   app.use('/assets', express.static(fileURLToPath(new URL('./public/', import.meta.url)), {
     index: false, dotfiles: 'ignore'
   }));

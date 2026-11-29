@@ -15,11 +15,18 @@ for (const item of items) {
 const sections = [['action','Perlu tindakan Anda','Penawaran yang perlu disetujui, detail yang diminta, atau jahitan yang siap diambil.'],['ongoing','Sedang diproses','Permintaan baru, sedang ditinjau admin, atau sedang dikerjakan penjahit.'],['history','Riwayat','Pesanan yang selesai, dibatalkan, atau ditolak.']];
 const filledGroups = sections.filter(([key]) => groups[key].length).length;
 %>
-<section class="section orders-home customer-orders">
+<link rel="stylesheet" href="/assets/vendor/intro/introjs.min.css">
+<script src="/assets/vendor/intro/intro.min.js" defer></script>
+<script src="/assets/customer-tour.js" defer></script>
+<%# The tour runs once per customer account in each browser (customer-tour.js); "Lihat panduan" replays it. %>
+<section class="section orders-home customer-orders" data-tour-key="customer:<%= user.id %>" data-tour-name="<%= user.display_name %>">
   <header class="page-heading orders-heading">
     <div><p class="location"><%= user.display_name %></p><h1>Pesanan Saya</h1>
       <p>Pantau penawaran, pengerjaan, dan pembayaran jahitan Anda.</p></div>
-    <a class="button" href="/requests/new">Buat permintaan <%- include('icon',{name:'arrow'}) %></a>
+    <div class="actions heading-actions">
+      <button type="button" class="secondary" data-tour-start><%- include('icon',{name:'quote'}) %>Lihat panduan</button>
+      <a class="button" href="/requests/new" data-tour-step="new">Buat permintaan <%- include('icon',{name:'arrow'}) %></a>
+    </div>
   </header>
   <% if (filledGroups > 1) { %><nav class="section-links" aria-label="Bagian pesanan Anda">
     <% for (const [key,title] of sections) { if (!groups[key].length) continue; %>

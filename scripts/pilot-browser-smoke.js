@@ -31,6 +31,8 @@ const guest=await browser.newPage({...pageOptions,viewport:{width:360,height:844
 const staff=await browser.newPage({...pageOptions,viewport:{width:1366,height:900}});
 const provider=await browser.newPage({...pageOptions,viewport:{width:1024,height:900}});
 const reset=await browser.newPage({...pageOptions,viewport:{width:360,height:844}});
+// The customer's first-visit tour (Intro.js) overlays the page; close it whenever it appears so it does not block clicks.
+await Promise.all([guest,staff,provider,reset].map(page => page.addLocatorHandler(page.locator('.introjs-skipbutton'), button => button.click())));
 const axeReports=[];
 const capture=async(page,name) => {
   if (screenshots) {
@@ -194,6 +196,7 @@ try {
   await signIn(reset,guestEmail,password+'-baru');
 
   const signup=await browser.newPage({...pageOptions,viewport:{width:360,height:844}});
+  await signup.addLocatorHandler(signup.locator('.introjs-skipbutton'), button => button.click());
   const signupEmail='signup-'+tag+'@marajut.test';
   await signup.goto('/akun/daftar');
   await signup.getByLabel('Email').fill(signupEmail);

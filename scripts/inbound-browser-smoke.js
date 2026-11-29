@@ -20,6 +20,8 @@ async function confirmAction(page) {
 }
 const customer = await browser.newPage({ ...pageOptions, viewport: { width: 390, height: 844 } });
 const tailor = await browser.newPage({ ...pageOptions, viewport: { width: 1366, height: 900 } });
+// The customer's first-visit tour (Intro.js) overlays the page; close it whenever it appears so it does not block clicks.
+await Promise.all([customer, tailor].map(page => page.addLocatorHandler(page.locator('.introjs-skipbutton'), button => button.click())));
 
 async function signIn(page, email, destination) {
   await page.getByLabel('Email').fill(email);
@@ -84,6 +86,7 @@ try {
   await tailor.getByRole('heading', { name: 'Detail permintaan' }).waitFor();
   await tailor.getByRole('heading', { name: 'Percakapan terkait' }).waitFor();
   const admin = await browser.newPage(pageOptions);
+  await admin.addLocatorHandler(admin.locator('.introjs-skipbutton'), button => button.click());
   await admin.goto('/login');
   await signIn(admin,seedEmails.operator,'**/pengelola');
   await admin.goto(tailor.url());

@@ -944,3 +944,45 @@ Not verified: Firefox and Safari, and pages with filtered or empty catalog resul
 Update (same day): the threads are thicker (3.25 px; the hero and banner threads are 2.5 px) and each has its own opacity (0.7, 0.28, 0.5, 0.35, 0.6), so they read as nearer and farther strands. The top thread now starts right at the top of the page and runs behind the navbar. The resting navbar on `/` is transparent so it matches the paper background; once it pins after scrolling, it keeps its surface colour (`rgb(255, 253, 249)`). Checked with Playwright at 1280 px: the top-of-page screenshot shows the thread behind the transparent navbar; after scrolling 1200 px the body has `nav-pinned` and the header background is rgb(255, 253, 249); the 390 px run still has no horizontal scroll.
 
 Update (same day): parallax. `landing.js` moves each thread vertically as the page scrolls, by its own `data-depth` (0.12 to 0.28 of the scroll distance), so the threads drift at different speeds behind the content. A thread sits at its drawn position when it reaches mid-screen; threads in the first screen sit there at scroll 0, so the top thread stays under the navbar. Positions are re-measured on resize and load, and nothing moves when reduced motion is on. Per-thread settings now live on each `<path>` (`stroke-opacity`, `data-depth`, `data-phone="hide"`), not in index-based CSS, so adding, removing or commenting out a thread no longer shifts the others' settings. Checked with Playwright at 1280 px (guest): no page errors; the four transforms differ at scroll 0, 600 and 1400 (for example, the top thread is at 0, 47 and 111 px), the per-path opacities compute to 0.7, 0.5, 0.35 and 0.6, and a screenshot at scroll 600 was reviewed. Not verified: Lenis smooth-scroll feel in a real browser, Firefox and Safari, and the phone width with parallax.
+
+### Customer first-visit tour (Intro.js) · 29 November 2026 WIB
+
+Roles affected: customer. Tailor and admin pages are unchanged. New dependency: `intro.js` 8.7.0 (pinned in `package.json`; licence AGPL-3.0). `app.js` serves its minified files at `/assets/vendor/intro/`, the same way Lenis is served.
+
+What it does: the first time a customer opens **Pesanan Saya** (`/workspace`, where login lands them), a six-step tour starts automatically:
+
+1. Welcome, using the customer's name.
+2. **Cari Penjahit** in the nav.
+3. **Buat permintaan**.
+4. The order list, or the empty state.
+5. **Profil saya** in the nav.
+6. The new **Lihat panduan** button, which replays the tour at any time.
+
+The tour is remembered in `localStorage` under `marajut:tour:customer:<user id>`, once per account per browser. It is marked as seen when it opens, so a reload does not restart it. A step whose target is missing is skipped. Lenis smooth scroll is paused while the tour runs. The tooltip is restyled to match Marajut: paper card, plum **Lanjut**, outlined **Kembali**, × to skip, and a progress bar. The code is in `public/customer-tour.js`, `views/workspace.ejs`, and the end of `public/style.css`.
+
+Prerequisites: run `npm install` once to add `intro.js`. Docker Desktop must be running with `db` and `mail` up (`docker compose -f compose.yaml -f compose.dev.yaml up -d --wait db mail`), and `npm run dev` must be running.
+
+Steps:
+1. In a fresh browser profile (or after clearing the site's localStorage), sign in as the synthetic customer `customer@marajut.test`.
+2. Expected: the tour opens on **Pesanan Saya**. Step through with **Lanjut** to **Selesai**.
+3. Reload the page. Expected: no tour.
+4. Press **Lihat panduan**. Expected: the tour starts again, and × closes it.
+
+Smoke tests: all three browser smoke scripts now register a Playwright locator handler that clicks the tour's skip button whenever it appears, so the overlay cannot block their clicks.
+
+Checks run:
+- `npm run check` passed.
+- Playwright (Edge) as the synthetic customer at 1280 px and 390 px:
+  - the tour opened after login;
+  - the step titles and the elements they highlighted were in the order above;
+  - **Selesai** closed the tour, and a reload did not reopen it;
+  - **Lihat panduan** replayed it, and × closed it;
+  - no horizontal scroll, and no page or console errors.
+- Screenshots of the welcome step, the **Cari Penjahit** step, the **Buat permintaan** step, and the phone order-list step were reviewed. After a fix they showed the plum **Lanjut** button in its focused state and DM Sans text.
+
+Not verified:
+- A customer with orders (the dev account has none, so step 4 highlighted the empty state).
+- Firefox and Safari.
+- The three browser smoke suites themselves (they need a disposable stack).
+
+Environment note: Docker Desktop was not running at the start of this session (login failed with `ECONNREFUSED`). It was started, and `db` and `mail` were brought up with the dev compose override.

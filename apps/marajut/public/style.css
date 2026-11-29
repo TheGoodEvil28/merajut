@@ -838,3 +838,29 @@ button.danger-outline:hover { color: #fff; background: var(--clay); border-color
 .thread-layer path { vector-effect: non-scaling-stroke; will-change: transform; }
 @media (max-width: 640px) { .thread-layer [data-phone="hide"] { display: none; } } /* phones: the tall page stretches curves across body text, so keep only the threads that fall in gaps */
 .market-shell:has(.thread-layer):not(.nav-pinned) > .site-header { background: transparent; } /* resting navbar blends into the paper so the top thread runs behind it; the pinned bar keeps its surface colour */
+
+/* Customer first-visit tour (Intro.js), restyled to match Marajut: paper card, plum primary, rounded highlight. */
+.marajut-tour.introjs-tooltip { min-width: min(20rem, calc(100vw - 2rem)); max-width: min(23rem, calc(100vw - 2rem)); padding: 0; border-radius: 1rem; background: var(--surface); color: var(--ink); font-family: inherit; box-shadow: 0 18px 40px rgb(49 39 46 / .22), 0 2px 6px rgb(49 39 46 / .1); }
+.marajut-tour .introjs-tooltip-header { padding: 1.1rem 1.2rem 0; }
+.marajut-tour .introjs-tooltip-title { font-family: var(--display); font-size: 1.1rem; font-weight: 700; color: var(--plum); }
+.marajut-tour .introjs-skipbutton { width: 2rem; height: 2rem; line-height: 2rem; border-radius: 50%; color: var(--muted); font-size: 1.35rem; font-weight: 400; text-align: center; }
+.marajut-tour .introjs-skipbutton:hover { background: #f2e8eb; color: var(--plum); }
+.marajut-tour .introjs-tooltiptext { padding: .55rem 1.2rem 1rem; font-size: .95rem; line-height: 1.55; color: var(--muted); }
+.marajut-tour .introjs-progress { margin: 0 1.2rem; height: 4px; border-radius: 999px; background: #efe5e8; }
+.marajut-tour .introjs-progressbar { background: var(--plum); border-radius: 999px; }
+.marajut-tour .introjs-tooltipbuttons { display: flex; justify-content: flex-end; gap: .5rem; padding: .9rem 1.2rem 1.1rem; border: 0; }
+.marajut-tour .introjs-button { float: none; display: inline-flex; align-items: center; min-height: 2.4rem; padding: .45rem 1rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--surface); color: var(--ink); font: 650 .9rem/1 var(--display); text-shadow: none; box-shadow: none; }
+.marajut-tour .introjs-button:focus { box-shadow: 0 0 0 3px rgb(81 39 70 / .25); border-color: var(--plum); }
+.marajut-tour .introjs-nextbutton { background: var(--plum); border-color: var(--plum); color: white; }
+.marajut-tour .introjs-nextbutton:hover { background: #693955; }
+.marajut-tour .introjs-prevbutton { margin-right: auto; }
+.marajut-tour .introjs-disabled { display: none; } /* no "Kembali" on the first step */
+body .introjs-helperLayer { border-radius: .85rem; box-shadow: rgb(255 253 249 / .9) 0 0 0 2px, rgb(33 22 30 / .55) 0 0 0 5000px !important; }
+/* Intro.js's own :hover/:focus rules load after style.css, so the tour buttons need a more specific selector to keep Marajut colours in every state. */
+.marajut-tour.introjs-tooltip, .marajut-tour.introjs-tooltip .introjs-tooltiptext { font-family: var(--display); }
+.marajut-tour.introjs-tooltip .introjs-button { box-sizing: border-box; text-shadow: none; }
+.marajut-tour.introjs-tooltip .introjs-button:is(:hover, :focus) { background: #f6eff1; border-color: var(--line); color: var(--ink); }
+.marajut-tour.introjs-tooltip .introjs-nextbutton, .marajut-tour.introjs-tooltip .introjs-nextbutton:is(:hover, :focus) { background: var(--plum); border-color: var(--plum); color: white; }
+.marajut-tour.introjs-tooltip .introjs-nextbutton:hover { background: #693955; }
+.marajut-tour.introjs-tooltip .introjs-button:focus-visible { box-shadow: 0 0 0 3px rgb(81 39 70 / .28); }
+.marajut-tour.introjs-tooltip .introjs-button:focus:not(:focus-visible) { box-shadow: none; }

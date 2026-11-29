@@ -25,6 +25,8 @@ const tailor = await browser.newPage({ ...pageOptions, viewport: { width: 1366, 
 const admin = await browser.newPage({ ...pageOptions, viewport: { width: 1366, height: 900 } });
 const pageErrors = [];
 for (const page of [customer, tailor, admin]) page.on('pageerror', error => pageErrors.push(error.message));
+// The customer's first-visit tour (Intro.js) overlays the page; close it whenever it appears so it does not block clicks.
+await Promise.all([customer, tailor, admin].map(page => page.addLocatorHandler(page.locator('.introjs-skipbutton'), button => button.click())));
 
 // Below 960 px the dashboard links sit in the hamburger drawer; open it first when it is shown.
 async function dashboardNav(page) {
