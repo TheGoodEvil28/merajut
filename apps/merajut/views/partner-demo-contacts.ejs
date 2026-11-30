@@ -16,8 +16,8 @@
       </form>
       <% for (const contact of contacts) { %>
         <article class="card stack">
-          <div class="section-caption"><h2><%= contact.name %></h2><span class="status" data-tone="<%= contact.accepted_at ? 'complete' : 'neutral' %>"><%= statusFor(contact) %></span></div>
-          <a class="button secondary" href="/pengelola/mitra/kontak-uji/<%= contact.id %>">Kelola undangan <%= contact.name %></a>
+          <div class="section-caption"><h2><%= contact.business_name ?? contact.name %></h2><span class="status" data-tone="<%= contact.accepted_at ? 'complete' : 'neutral' %>"><%= statusFor(contact) %></span></div>
+          <a class="button secondary" href="/pengelola/mitra/kontak-uji/<%= contact.id %>">Kelola undangan <%= contact.business_name ?? contact.name %></a>
         </article>
       <% } %>
     </div>

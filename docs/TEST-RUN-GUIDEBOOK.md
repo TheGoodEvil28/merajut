@@ -2,6 +2,21 @@
 
 Update this guide with every change. Record the affected roles, prerequisites, steps, expected results, verification method, and any unverified behavior.
 
+## Undangan grup uji dari profil mitra · 30 November 2026 UTC
+
+Untuk QA, jalankan Compose dengan migrasi `016_partner_profile_demo_invites.sql`, `PARTNER_DEMO_ENABLED=1`, web dan worker aktif, dan akun operator dari seed sintetis. Gunakan dua profil browser serta mitra uji **Jahit Rina**. Di preview publik, gunakan tautan HTTPS dan akun operator Merajut. [Cara mencoba](../README.md#try-simulated-group-invitations)
+
+| Peran | Langkah | Hasil yang diharapkan |
+| --- | --- | --- |
+| Admin | Buka **Mitra → Kelola Jahit Rina → Undang ke grup uji**. Periksa pratinjau dan klik **Kirim undangan simulasi**. Buat tautan peserta. | Pratinjau terhubung dengan profil yang dipilih. Tujuan berupa kontak sintetis. Membuka profil dua kali selama undangan aktif membuka undangan yang sama. |
+| Penjahit uji | Buka tautan di profil browser kedua. Pilih **Buka undangan → Terima undangan**. Admin memuat ulang halaman pratinjau. Buka kembali profil dan mulai undangan berikutnya. | Peserta melihat **Grup Uji Penjahit**. Admin melihat **Bergabung dalam simulasi**. Percobaan berikutnya dari profil yang sama membuat undangan baru setelah percobaan sebelumnya diterima. |
+| Admin dan pengunjung | Ulangi dari profil draf tanpa nomor. Dari sesi tamu, buka katalog dan coba **Coba sebagai penjahit**. Coba akses aksi undangan admin dari sesi tamu. | Profil draf dapat dipakai untuk simulasi. Sesi tamu bisa mencoba demo mandiri dan tidak mendapat akses dashboard. |
+| Pelanggan dan penjahit | Jalankan tiga smoke test Chromium pada basis data QA terpisah. | Pelanggan dapat menyelesaikan penawaran, fitting, pembayaran demo, dan serah terima. Penjahit dapat membuka pekerjaan dan menangani percakapan simulasi sesuai cakupan usahanya. |
+
+**Hasil uji.** Pemeriksaan sintaks JavaScript, validasi Compose dan Caddy, `git diff --check`, dan 31 uji integrasi lulus. Chromium di QA menyelesaikan undangan dari profil sampai status bergabung. Tiga regresi browser lulus. Smoke test pilot melewati batas waktu pada formulir layanan saat percobaan pertama dan lulus saat dijalankan ulang di QA.
+
+**Preview terpasang.** Cadangan terenkripsi disimpan sebelum migrasi 015 dan 016. Web, worker, dan dispatch worker berjalan dengan image `merajut-preview:rfc5-profile-20261130`. Chromium membuka URL publik tanpa login Tester dan menguji alur undangan sintetis dari profil **Jahit Rina** sampai status **Bergabung dalam simulasi**. `/health/ready`, `/mitra/demo`, dan kedua alias callback internal mengembalikan `200`. Callback publik mengembalikan `404`, dan kotak masuk QA meminta autentikasi (`401`). Penautan grup WhatsApp sungguhan serta pengiriman dengan handset belum diuji.
+
 ## RFC-0005 Simulasi kontak dan undangan grup uji · 30 November 2026 UTC
 
 Gunakan Compose dengan migrasi `015_partner_test_invitations.sql` dan basis data sintetis yang terpisah dari preview aktif. Jalankan web dan worker dengan `PARTNER_DEMO_ENABLED=1`, pembayaran demo, dan HTTPS loopback. Siapkan satu operator pengelola dan dua profil browser. Untuk menguji pilot di QA, aktifkan `PARTNER_PILOT_ENABLED=1` dengan sesi, secret, nomor, dan tautan grup fixture yang terpisah. Kirim event bertanda tangan dari dalam jaringan QA. [Cara menjalankan](../README.md#try-simulated-group-invitations) · [RFC-0005](rfc/RFC-0005-MERAJUT-WHATSAPP-TEST-INVITATIONS.md)

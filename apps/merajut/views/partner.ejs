@@ -5,7 +5,13 @@
   <header class="page-heading admin-heading">
     <div><h1><%= business?.name ?? 'Tambah mitra' %></h1>
       <p><%= business?.area ?? 'Minta data calon mitra, lalu simpan profil dan layanan untuk ditinjau.' %></p></div>
-    <% if (business?.published) { %><a class="button secondary" href="/penjahit/<%= business.slug %>">Lihat profil publik <%- include('icon',{name:'external'}) %></a><% } %>
+    <% if (business && (business.published || partnerDemo)) { %><div class="actions">
+      <% if (partnerDemo) { %><form action="/pengelola/mitra/kontak-uji/profil/<%= business.id %>" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <button>Undang ke grup uji</button>
+      </form><% } %>
+      <% if (business.published) { %><a class="button secondary" href="/penjahit/<%= business.slug %>">Lihat profil publik <%- include('icon',{name:'external'}) %></a><% } %>
+    </div><% } %>
   </header>
   <% if (saved) { %><p class="save-feedback" role="status"><%- include('icon',{name:'check'}) %> Perubahan tercatat.</p><% } %>
   <div class="workflow-layout">

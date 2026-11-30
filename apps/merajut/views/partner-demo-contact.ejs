@@ -1,7 +1,8 @@
 <%- include('header') %>
 <% const base = '/pengelola/mitra/kontak-uji/' + contact.id; %>
 <section class="section admin-page">
-  <a class="back" href="/pengelola/mitra/kontak-uji">Kontak uji</a>
+  <% if (contact.business_id) { %><a class="back" href="/pengelola/mitra/<%= contact.business_id %>"><%= contact.business_name %></a>
+  <% } else { %><a class="back" href="/pengelola/mitra/kontak-uji">Kontak uji</a><% } %>
   <header class="page-heading admin-heading"><div><h1>Undang ke grup uji</h1><p><%= contact.name %> · <%= status %></p></div></header>
   <% if (duplicate) { %><p class="notice" role="status">Kontak dengan nama ini sudah ada.</p><% } %>
   <div class="workflow-layout">
@@ -12,6 +13,7 @@
         <div><dt>Grup</dt><dd><%= group %></dd></div>
       </dl>
       <p>Halo, <%= contact.name %>. Merajut mengundang Anda mencoba <%= group %>. Buka kotak masuk demo untuk menerima undangan.</p>
+      <% if (contact.business_id) { %><p class="muted">Bagikan tautan peserta untuk melanjutkan simulasi di browser.</p><% } %>
       <% if (active && !contact.queued_at) { %>
         <form action="<%= base %>/kirim" method="post"><input type="hidden" name="_csrf" value="<%= csrf %>"><button>Kirim undangan simulasi</button></form>
       <% } %>

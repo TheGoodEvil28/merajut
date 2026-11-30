@@ -42,7 +42,7 @@ To contact a prospective tailor, open **Mitra penjahit → Tambah mitra → Mint
 Start and seed Merajut using [Start locally](#start-locally). The demo comes enabled in the Compose stack. Keep the web and worker services running.
 
 1. **Tailor demo.** Open the marketplace in a fresh browser. Under **Punya usaha jahit?**, choose **Coba sebagai penjahit → Mulai simulasi**. If the invitation is queued, use **Periksa undangan**. Choose **Terima undangan** and check **Bergabung dalam simulasi**.
-2. **Admin demo.** Sign in as `operator@merajut.test` with your local `DEMO_PASSWORD`. Open **Mitra → Kontak uji**, enter an example name, and choose **Simpan kontak uji**. Review the invitation and choose **Kirim undangan simulasi**.
+2. **Admin demo.** Sign in as `operator@merajut.test` with your local `DEMO_PASSWORD`. Open **Mitra**, select **Kelola** on a partner, and choose **Undang ke grup uji**. The preview uses a synthetic recipient. To test with a standalone contact, open **Mitra → Kontak uji → Simpan kontak uji** instead. Review the invitation and choose **Kirim undangan simulasi**.
 3. **Second browser.** Select **Buat tautan peserta** and copy the link to a separate browser profile. Choose **Buka undangan → Terima undangan** there. Reload the admin view to check **Bergabung dalam simulasi**. The link can be confirmed once and expires within one hour. Demo contacts expire after 24 hours.
 
 The demo uses synthetic contacts and delivers to a browser inbox. Set `PARTNER_DEMO_ENABLED=0` to hide it. [RFC 0005 test steps](docs/TEST-RUN-GUIDEBOOK.md#rfc-0005-simulasi-kontak-dan-undangan-grup-uji--30-november-2026-utc)

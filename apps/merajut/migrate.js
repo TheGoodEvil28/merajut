@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createPool, one, transaction } from './db.js';
 
 const migrations = new URL('../../db/migrations/', import.meta.url);
-export const schemaVersion = '015_partner_test_invitations.sql';
+export const schemaVersion = '016_partner_profile_demo_invites.sql';
 
 // Both versions rename the same demo accounts. Keep successful earlier migration records valid.
 const demoAccountMigration = {

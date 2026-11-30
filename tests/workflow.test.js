@@ -136,6 +136,47 @@ test('partner demo isolates participants and delivers a single invitation from t
   await admin.request(`${path}/${expired.id}/kirim`,{body:{},status:409});
 });
 
+test('a partner profile opens its own repeatable demo invitation without copying the partner phone', async t => {
+  const { pool } = await isolatedDatabase(t);
+  await migrate(pool);
+  const password = token();
+  await seed(pool,password);
+  const reviewName = 'Jahit Draf Uji 016';
+  const { rows:[draft] } = await pool.query(`INSERT INTO businesses (name,slug,area,description)
+    VALUES ($1,'jahit-draf-uji-016','Semarang','Profil sintetis untuk undangan.') RETURNING id`,[reviewName]);
+  const { rows:[published] } = await pool.query(`UPDATE businesses SET whatsapp='6281200000160'
+    WHERE slug='jahit-rina' RETURNING id,whatsapp`);
+  const base = await serve(t,pool);
+  const admin = browserClient(base);
+  const participant = browserClient(base);
+  for (const client of [admin,participant]) await client.request('/api/v1/session');
+  await admin.request('/api/v1/session',{body:{email:seedEmails.operator,password}});
+  const demoPath = '/pengelola/mitra/kontak-uji';
+  const draftAction = demoPath+'/profil/'+draft.id;
+  const publishedAction = demoPath+'/profil/'+published.id;
+  assert.ok((await admin.request('/pengelola/mitra/'+draft.id,{raw:true})).includes(draftAction));
+  assert.ok((await admin.request('/pengelola/mitra/'+published.id,{raw:true})).includes(publishedAction));
+  await participant.request(publishedAction,{body:{},status:401});
+  await admin.request(demoPath+'/profil/'+randomUUID(),{body:{},status:404});
+  const manual = await admin.request(demoPath,{body:{name:'Penjahit uji'},status:201});
+  const first = await admin.request(publishedAction,{body:{},status:201});
+  const second = await admin.request(draftAction,{body:{},status:201});
+  assert.equal(new Set([manual.id,first.id,second.id]).size,3);
+  assert.deepEqual(await admin.request(publishedAction,{body:{}}),{id:first.id,existing:true});
+  const detail = demoPath+'/'+first.id;
+  const invite = await admin.request(detail,{raw:true});
+  assert.ok(invite.includes('Penjahit uji') && !invite.includes(published.whatsapp));
+  assert.match(await admin.request(demoPath+'/'+second.id,{raw:true}),new RegExp(reviewName));
+  await admin.request(detail+'/kirim',{body:{}});
+  assert.equal(await deliverDemoInvitation(pool),true);
+  const code = new URL((await admin.request(detail+'/tautan',{body:{}})).url).hash.slice(1);
+  await participant.request('/mitra/demo/tautkan',{body:{code}});
+  const inbox = await participant.request('/mitra/demo',{raw:true});
+  assert.ok(inbox.includes('Penjahit uji') && !inbox.includes('Jahit Rina') && !inbox.includes(published.whatsapp));
+  await participant.request('/mitra/demo/terima',{body:{}});
+  assert.notEqual((await admin.request(publishedAction,{body:{},status:201})).id,first.id);
+});
+
 test('pilot invitations require WhatsApp proof, the original session, and current admin approval', async t => {
   const { pool } = await isolatedDatabase(t);
   await migrate(pool);

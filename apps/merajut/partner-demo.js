@@ -24,21 +24,26 @@ export async function startPartnerDemo(pool, participantToken) {
   return secret;
 }
 
-export async function saveDemoContact(pool, actor, name) {
+export async function saveDemoContact(pool, actor, { name = 'Penjahit uji', businessId = null }) {
   return transaction(pool, async db => {
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,15005))', [actor.id]);
+    if (businessId) found(await one(db, 'SELECT id FROM businesses WHERE id=$1 FOR KEY SHARE', [businessId]));
     const existing = await one(db, `SELECT id FROM partner_demo_contacts
-      WHERE created_by=$1 AND lower(name)=lower($2) AND expires_at>now() AND cancelled_at IS NULL`, [actor.id,name]);
+      WHERE created_by=$1 AND business_id IS NOT DISTINCT FROM $2::uuid AND expires_at>now() AND cancelled_at IS NULL
+        AND (($2::uuid IS NULL AND lower(name)=lower($3))
+          OR ($2::uuid IS NOT NULL AND accepted_at IS NULL AND participant_closed_at IS NULL))`, [actor.id,businessId,name]);
     if (existing) return {id:existing.id, existing:true};
-    const created = await one(db, `INSERT INTO partner_demo_contacts (created_by,name) VALUES ($1,$2) RETURNING id`, [actor.id,name]);
+    const created = await one(db, `INSERT INTO partner_demo_contacts (created_by,name,business_id)
+      VALUES ($1,$2,$3) RETURNING id`, [actor.id,name,businessId]);
     return {id:created.id, existing:false};
   });
 }
 
 export async function demoContactsForAdmin(pool, actor) {
-  return (await pool.query(`SELECT id,name,participant_digest IS NOT NULL AS paired,queued_at,delivered_at,
-    accepted_at,cancelled_at,expires_at FROM partner_demo_contacts WHERE created_by=$1
-    ORDER BY created_at DESC,id LIMIT 100`, [actor.id])).rows;
+  return (await pool.query(`SELECT c.id,c.name,c.participant_digest IS NOT NULL AS paired,c.queued_at,c.delivered_at,
+    c.accepted_at,c.cancelled_at,c.expires_at,b.name AS business_name FROM partner_demo_contacts c
+    LEFT JOIN businesses b ON b.id=c.business_id WHERE c.created_by=$1
+    ORDER BY c.created_at DESC,c.id LIMIT 100`, [actor.id])).rows;
 }
 
 export function publicDemoActivity(pool) {
@@ -48,8 +53,9 @@ export function publicDemoActivity(pool) {
 }
 
 export async function demoContactForAdmin(pool, actor, id) {
-  return found(await one(pool, `SELECT id,name,participant_digest IS NOT NULL AS paired,queued_at,delivered_at,
-    accepted_at,cancelled_at,expires_at FROM partner_demo_contacts WHERE created_by=$1 AND id=$2`, [actor.id,id]));
+  return found(await one(pool, `SELECT c.id,c.name,c.participant_digest IS NOT NULL AS paired,c.queued_at,c.delivered_at,
+    c.accepted_at,c.cancelled_at,c.expires_at,c.business_id,b.name AS business_name FROM partner_demo_contacts c
+    LEFT JOIN businesses b ON b.id=c.business_id WHERE c.created_by=$1 AND c.id=$2`, [actor.id,id]));
 }
 
 export async function createDemoPairing(pool, actor, id) {

@@ -66,8 +66,12 @@ export function partnerDemoRouter(pool, { operator, cookie, commonCookie, public
     res.render('partner-demo-contacts',{title:'Kontak uji',contacts,activity,statusFor:demoInvitationStatus});
   });
   router.post(demoAdmin,adminLimit,async (req,res) => {
-    const contact = await saveDemoContact(pool,req.actor,parse(nameField,req.body?.name));
+    const contact = await saveDemoContact(pool,req.actor,{name:parse(nameField,req.body?.name)});
     finish(req,res,contact,demoAdmin+'/'+contact.id+(contact.existing ? '?existing=1' : ''),contact.existing ? 200 : 201);
+  });
+  router.post(demoAdmin + '/profil/:businessId',adminLimit,async (req,res) => {
+    const contact = await saveDemoContact(pool,req.actor,{businessId:parse(id,req.params.businessId)});
+    finish(req,res,contact,demoAdmin+'/'+contact.id,contact.existing ? 200 : 201);
   });
   router.get(demoAdmin + '/:id',async (req,res) => {
     const contact = await demoContactForAdmin(pool,req.actor,parse(id,req.params.id));

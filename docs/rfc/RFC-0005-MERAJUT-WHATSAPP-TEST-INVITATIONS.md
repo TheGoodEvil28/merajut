@@ -19,7 +19,7 @@ Demo menyediakan kontak sintetis siap pakai agar pengunjung bisa mencoba dari sa
 
 ## 3. Alur simulasi dari dashboard
 
-1. Admin membuka **Mitra penjahit → Kontak uji → Tambah kontak**. Admin mengisi nama panggilan dan Merajut membuat identitas sintetis untuk penerima. Nama yang sama mengarah ke kontak aktif yang sudah dimiliki admin.
+1. Admin bisa membuka **Mitra penjahit → Kelola mitra → Undang ke grup uji**. Merajut menyiapkan penerima sintetis dan mengaitkan undangan dengan profil yang dipilih. Admin juga bisa membuka **Kontak uji → Tambah kontak** untuk membuat penerima sintetis terpisah. Nama yang sama mengarah ke kontak aktif tanpa profil yang sudah dimiliki admin.
 2. Admin memilih kontak, membuka **Undang ke grup uji**, meninjau penerima dan isi pesan, lalu menekan **Kirim undangan simulasi**. Nama grup berasal dari konfigurasi demo. Pada skenario dua peserta, admin menyalin tautan akses peserta untuk dibagikan melalui kanal yang sudah dipakai untuk mengundang penguji.
 3. Penjahit membuka **Undangan simulasi** dan memilih **Terima undangan**. Merajut mencatat penerimaan dan menampilkan keanggotaan grup sintetis di kedua layar. Satu tautan menautkan satu sesi peserta, sementara akses ke grup ditentukan oleh sesi tersebut setelah penautan.
 
