@@ -1,0 +1,51 @@
+<%- include('header') %>
+<section class="narrow section">
+  <a class="back" href="/">Marketplace</a>
+  <h1>Daftar pilot penjahit</h1>
+  <% if (!user) { %>
+    <p>Masuk untuk mendaftarkan nomor WhatsApp Anda dan meminta undangan ke <%= group %>.</p>
+    <div class="actions"><a class="button" href="/login?next=%2Fmitra%2Fpilot">Masuk untuk ikut pilot</a><a href="/akun/daftar">Buat akun Merajut</a></div>
+  <% } else { %>
+    <% if (status) { %><p class="notice" role="status"><%= status %></p><% } %>
+    <% if (proofLink) { %>
+      <section class="card stack"><h2>Buktikan nomor WhatsApp</h2>
+        <p>Kirim kode berikut dari nomor yang Anda daftarkan, lalu kembali dan periksa bukti dalam 15 menit.</p>
+        <p><code>MERAJUT PILOT <%= code %></code></p>
+        <a class="button" href="<%= proofLink %>" target="_blank" rel="noreferrer">Buka chat verifikasi</a>
+        <a href="/mitra/pilot">Periksa bukti</a>
+      </section>
+    <% } else if (enrollment?.proof_received_at && enrollment.proof_expires_at > new Date()) { %>
+      <form class="card stack" action="/mitra/pilot/konfirmasi" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrf %>"><p>Bukti dari nomor berakhiran <%= enrollment.phone.slice(-4) %> sudah diterima.</p>
+        <button>Konfirmasi nomor saya</button>
+      </form>
+    <% } else if (!enrollment?.verified_at) { %>
+      <form class="card stack" action="/mitra/pilot" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <label><span class="field-label">Nama panggilan</span><input name="name" required maxlength="80" minlength="2" value="<%= enrollment?.name ?? user.display_name %>"></label>
+        <label><span class="field-label">Nomor WhatsApp saya</span><input name="phone" type="tel" autocomplete="tel" maxlength="32" required value="<%= enrollment ? '+' + enrollment.phone : '' %>"></label>
+        <label class="check-label"><input name="consent" type="checkbox" value="yes" required> <span>Saya setuju menerima undangan ke <%= group %>. Setelah bergabung, nomor saya dapat terlihat oleh anggota grup.</span></label>
+        <button><%= enrollment && !enrollment.withdrawn_at ? 'Buat kode baru' : 'Mulai verifikasi' %></button>
+      </form>
+    <% } else { %>
+      <section class="card stack"><h2>Undangan grup uji</h2>
+        <p>Nomor terverifikasi berakhiran <%= enrollment.phone.slice(-4) %>.</p>
+        <% if (status === 'Undangan tersedia' || status === 'Bergabung') { %>
+          <a class="button" href="/mitra/pilot/undangan" rel="noreferrer" target="_blank">Buka undangan grup uji</a>
+        <% } else { %><p>Admin akan meninjau pendaftaran Anda. Buka kembali halaman ini untuk melihat status.</p><% } %>
+        <details class="form-disclosure"><summary>Ganti nomor WhatsApp</summary>
+          <form class="stack" action="/mitra/pilot" method="post">
+            <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="name" value="<%= enrollment.name %>">
+            <label><span class="field-label">Nomor WhatsApp baru</span><input name="phone" type="tel" autocomplete="tel" maxlength="32" required></label>
+            <label class="check-label"><input name="consent" type="checkbox" value="yes" required> <span>Saya setuju menerima undangan grup uji untuk nomor baru ini.</span></label>
+            <button>Verifikasi nomor baru</button>
+          </form>
+        </details>
+      </section>
+    <% } %>
+    <% if (enrollment && !enrollment.withdrawn_at) { %>
+      <form action="/mitra/pilot/cabut" method="post"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="secondary">Cabut persetujuan pilot</button></form>
+    <% } %>
+  <% } %>
+</section>
+<%- include('footer') %>

@@ -1,0 +1,24 @@
+<%- include('header') %>
+<section class="narrow section">
+  <a class="back" href="/">Marketplace</a>
+  <h1>Coba sebagai penjahit</h1>
+  <% if (!contact) { %>
+    <p>Terima undangan grup uji Merajut langsung dari browser dengan kontak sintetis.</p>
+    <form class="card stack" action="/mitra/demo/mulai" method="post">
+      <input type="hidden" name="_csrf" value="<%= csrf %>"><button>Mulai simulasi</button>
+    </form>
+  <% } else { %>
+    <section class="card stack">
+      <div class="section-caption"><h2>Undangan simulasi</h2><span class="status" data-tone="<%= contact.accepted_at ? 'complete' : 'neutral' %>"><%= status %></span></div>
+      <p><%= contact.name %> · <%= group %></p>
+      <% if (contact.accepted_at) { %><p class="notice" role="status">Anda bergabung dengan <%= group %>.</p>
+      <% } else if (contact.cancelled_at) { %><p>Admin membatalkan undangan ini.</p>
+      <% } else if (contact.delivered_at) { %>
+        <form action="/mitra/demo/terima" method="post"><input type="hidden" name="_csrf" value="<%= csrf %>"><button>Terima undangan</button></form>
+      <% } else { %><a href="/mitra/demo">Periksa undangan</a><% } %>
+    </section>
+    <form action="/mitra/demo/keluar" method="post"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="secondary">Akhiri sesi demo</button></form>
+  <% } %>
+  <% if (partnerPilot) { %><p><a href="/mitra/pilot">Daftar pilot dengan nomor WhatsApp sendiri</a></p><% } %>
+</section>
+<%- include('footer') %>

@@ -1,0 +1,35 @@
+<%- include('header') %>
+<section class="section admin-page">
+  <a class="back" href="/pengelola/mitra">Mitra penjahit</a>
+  <header class="page-heading admin-heading"><div><h1>Pendaftaran pilot</h1><p><%= group %></p></div></header>
+  <div class="stack">
+    <form class="card stack" method="get" action="/pengelola/mitra/pilot">
+      <label><span class="field-label">Cari nama peserta</span><input name="q" type="search" maxlength="80" value="<%= filter %>"></label><button class="secondary">Cari peserta</button>
+    </form>
+    <% if (!enrollments.length) { %><p>Belum ada pendaftaran yang cocok.</p><% } %>
+    <% for (const enrollment of enrollments) { %>
+      <article class="card stack">
+        <div class="section-caption"><h2><%= enrollment.name %></h2><span class="status" data-tone="<%= enrollment.joined_at && enrollment.approved_group_digest === groupDigest ? 'complete' : 'neutral' %>"><%= statusFor(enrollment) %></span></div>
+        <p class="muted">WhatsApp berakhiran <%= enrollment.phone.slice(-4) %></p>
+        <% if (enrollment.verified_at) { %><details class="form-disclosure"><summary>Lihat nomor terverifikasi</summary><p>+<%= enrollment.phone %></p></details><% } %>
+        <% if (enrollment.verified_at && (enrollment.approved_group_digest !== groupDigest || !enrollment.joined_at)) { %>
+          <form class="stack" action="/pengelola/mitra/pilot/<%= enrollment.id %>" method="post">
+            <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="revision" value="<%= enrollment.revision %>">
+            <% if (enrollment.approved_group_digest !== groupDigest) { %>
+              <% if (enrollment.businesses.length) { %>
+                <label><span class="field-label">Profil mitra terkait</span><select name="businessId"><option value="">Pilih nanti</option>
+                  <% for (const business of enrollment.businesses) { %><option value="<%= business.id %>" <%= business.id === enrollment.business_id ? 'selected' : '' %>><%= business.name %></option><% } %>
+                </select></label>
+              <% } %>
+              <button name="action" value="approve">Kirim undangan lewat web</button>
+            <% } else { %>
+              <p class="muted">Periksa daftar anggota di grup sebelum mencatat bahwa peserta telah bergabung.</p>
+              <button name="action" value="joined" class="secondary">Catat sudah bergabung</button>
+            <% } %>
+          </form>
+        <% } %>
+      </article>
+    <% } %>
+  </div>
+</section>
+<%- include('footer') %>

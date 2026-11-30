@@ -58,7 +58,11 @@
 </section>
 <% if (!user || user.role === 'provider') { %>
 <section class="shop-entry"><div><h2>Punya usaha jahit?</h2><p>Bergabung sebagai mitra. Admin mengelola profil dan layanan Anda, lalu menghubungi Anda melalui WhatsApp saat ada pekerjaan.</p></div>
-  <% if (partnerContact) { %><a class="button" href="https://wa.me/<%= partnerContact %>?text=Saya%20ingin%20bergabung%20sebagai%20mitra%20Merajut">Hubungi admin</a><% } else { %><a class="button" href="/mitra/daftar">Daftar sebagai mitra</a><% } %>
+  <div class="actions">
+    <% if (partnerContact) { %><a class="button" href="https://wa.me/<%= partnerContact %>?text=Saya%20ingin%20bergabung%20sebagai%20mitra%20Merajut">Hubungi admin</a><% } else { %><a class="button" href="/mitra/daftar">Daftar sebagai mitra</a><% } %>
+    <% if (partnerDemo) { %><a class="button secondary" href="/mitra/demo">Coba sebagai penjahit</a><% } %>
+    <% if (partnerPilot) { %><a class="button secondary" href="/mitra/pilot">Daftar pilot penjahit</a><% } %>
+  </div>
 </section>
 <% } %>
 <%- include('footer') %>

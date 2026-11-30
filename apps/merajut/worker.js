@@ -7,6 +7,7 @@ import { processInbound } from './inbound.js';
 import { accountMailer, processAccountMail } from './mail.js';
 import { expireQuotes } from './quotes.js';
 import { pruneExpiredCredentials } from './maintenance.js';
+import { deliverDemoInvitation, partnerDemoEnabled } from './partner-demo.js';
 
 const mode = messagingMode();
 const fault = process.env.SIMULATION_FAULT ?? 'none';
@@ -20,6 +21,7 @@ if (fault !== 'none' && !isFixtureEnvironment()) {
   pool.on('error',() => console.error('Idle worker database connection failed.'));
   const adapter = mode === 'simulated' ? simulator(pool, fault) : null;
   const inboundEnabled = Boolean(adapter) && simulatedInbound();
+  const demoEnabled = partnerDemoEnabled();
   const sendMail = accountMailer();
   let nextCheck = 0;
   let nextPrune = 0;
@@ -42,7 +44,8 @@ if (fault !== 'none' && !isFixtureEnvironment()) {
       const inboundHandled = inboundEnabled && await processInbound(pool);
       const outboundHandled = adapter && await processNext(pool, adapter);
       const mailHandled = await processAccountMail(pool, sendMail);
-      if (!inboundHandled && !outboundHandled && !mailHandled) await delay(1000);
+      const demoHandled = demoEnabled && await deliverDemoInvitation(pool);
+      if (!inboundHandled && !outboundHandled && !mailHandled && !demoHandled) await delay(1000);
     } catch {
       console.error('Worker could not process the queue. Retrying.');
       await delay(2000);
