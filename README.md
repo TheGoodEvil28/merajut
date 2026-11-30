@@ -37,6 +37,24 @@ Set `ADMIN_WHATSAPP` to the admin's international-format number to offer WhatsAp
 
 To contact a prospective tailor, open **Mitra penjahit → Tambah mitra → Minta data lewat WhatsApp**. Prepare the form using their phone number and send it from the private chat. Review the reply, enter the profile and services as a draft, and publish after confirming the data and publication decision. Record consent for automated order coordination in **Persetujuan WhatsApp mitra** when applicable.
 
+### Try simulated group invitations
+
+Start and seed Merajut using [Start locally](#start-locally). The demo comes enabled in the Compose stack. Keep the web and worker services running.
+
+1. **Tailor demo.** Open the marketplace in a fresh browser. Under **Punya usaha jahit?**, choose **Coba sebagai penjahit → Mulai simulasi**. If the invitation is queued, use **Periksa undangan**. Choose **Terima undangan** and check **Bergabung dalam simulasi**.
+2. **Admin demo.** Sign in as `operator@merajut.test` with your local `DEMO_PASSWORD`. Open **Mitra → Kontak uji**, enter an example name, and choose **Simpan kontak uji**. Review the invitation and choose **Kirim undangan simulasi**.
+3. **Second browser.** Select **Buat tautan peserta** and copy the link to a separate browser profile. Choose **Buka undangan → Terima undangan** there. Reload the admin view to check **Bergabung dalam simulasi**. The link can be confirmed once and expires within one hour. Demo contacts expire after 24 hours.
+
+The demo uses synthetic contacts and delivers to a browser inbox. Set `PARTNER_DEMO_ENABLED=0` to hide it. [RFC 0005 test steps](docs/TEST-RUN-GUIDEBOOK.md#rfc-0005-simulasi-kontak-dan-undangan-grup-uji--30-november-2026-utc)
+
+### Run a separate partner pilot
+
+Enable `PARTNER_PILOT_ENABLED=1` in an isolated pilot with verified Merajut accounts. Configure `PILOT_WHATSAPP_NUMBER`, `PILOT_WHATSAPP_GROUP_LINK`, `PILOT_OPENWA_SESSION_ID`, and `PILOT_OPENWA_WEBHOOK_SECRET` in its private environment. Use a distinct OpenWA session and secret, a dedicated test number, and a test group with admin approval for join requests. `PILOT_WHATSAPP_GROUP_LABEL` sets the name participants see. Use an approved email service if participants need to create verified accounts.
+
+Subscribe the pilot session to incoming text messages using the private `/webhooks/openwa-pilot` callback and its own signing secret. Caddy blocks this path on the public preview. Optionally configure `PILOT_OPENWA_LOOKUP_URL` and `PILOT_OPENWA_LOOKUP_KEY` for signed messages that identify the sender by `@lid`. Use a private gateway origin and a viewer key limited to the pilot session. [OpenWA phone resolution](https://docs.open-wa.org/guides/sending-messages#confirm-a-number-is-on-whatsapp) · [OpenWA webhook setup](https://docs.open-wa.org/guides/webhooks)
+
+Participants open **Daftar pilot penjahit**, sign in, enter their own number, and send the challenge from that number to the pilot contact. They return to the original browser to confirm it. An admin opens **Mitra → Pendaftaran pilot → Kirim undangan lewat web**. The participant then opens **Buka undangan grup uji** and requests to join in WhatsApp. The group owner approves membership, and the admin records it in Merajut after checking the roster. Pilot records expire after 30 days without a change. Automated outbound WhatsApp delivery is a separate pilot step. [RFC 0005](docs/rfc/RFC-0005-MERAJUT-WHATSAPP-TEST-INVITATIONS.md)
+
 ### Website checkout
 
 The local stack uses `PAYMENT_MODE=demo`. Once work is ready, the customer starts a simulated payment and the admin records the test outcome. For a Midtrans BNI virtual account, use `PAYMENT_MODE=sandbox` or `live`, set the corresponding server-side `MIDTRANS_SERVER_KEY`, and configure the merchant notification URL to the public HTTPS origin followed by `/webhooks/midtrans`. The customer generates a bill on the website, transfers the quoted amount to the displayed virtual account, and checks the result on the order page. A signed callback triggers a server-side status check. Customers and admins can also refresh the gateway status from the order. Production use requires an activated merchant payment channel. [Midtrans bank transfer integration](https://docs.midtrans.com/docs/coreapi-core-api-bank-transfer-integration) · [Notification verification](https://docs.midtrans.com/docs/https-notification-webhooks)
@@ -56,7 +74,7 @@ Use catalog search and categories to find a service. Admins can set category, es
 
 For the admin, tailor and customer walkthrough from WhatsApp dispatch to completed handover, use the [end-to-end demo runbook](docs/DEMO-RUNBOOK.md).
 
-### Run a private HTTPS preview
+### Run an HTTPS preview
 
 Use Docker with Compose v2 and a dedicated synthetic database. On first setup, copy `.env.preview.example` to `.env.preview` and set fresh `POSTGRES_PASSWORD` and `DEMO_PASSWORD` values. Use a `PREVIEW_IMAGE` tag for the revision under test. The example binds to loopback. The web and worker use the same HTTPS origin. [Preview Compose override](compose.preview.yaml)
 
@@ -70,7 +88,7 @@ PREVIEW_HTTP_PORT=80
 PREVIEW_HTTPS_PORT=443
 ```
 
-Create the two credential files named in `.env.preview`. For each invited person, run `docker run --rm -it caddy:2.11.9-alpine caddy hash-password` and add one `username hash` line. Use distinct usernames across the files. The tester file grants access to the app, and the QA file grants access to both the app and the test mailbox. Keep both files and `.env.preview` in private configuration. [Caddy Basic Authentication](https://caddyserver.com/docs/caddyfile/directives/basic_auth)
+Create the mailbox credential file named by `PREVIEW_QA_FILE` in `.env.preview`. For each QA member who needs the mailbox, run `docker run --rm -it caddy:2.11.9-alpine caddy hash-password` and add one `username hash` line. Keep the file and `.env.preview` in private configuration. Anyone who can reach the app URL can browse the catalog. Customer, tailor, and admin workspaces require a Merajut account. [Caddy Basic Authentication](https://caddyserver.com/docs/caddyfile/directives/basic_auth)
 
 On Bash, run the following from the repository root. On PowerShell, use `function preview { docker-compose --env-file .env.preview -f compose.yaml -f compose.preview.yaml @args }` and run the same five `preview` commands.
 
@@ -83,7 +101,7 @@ preview run --rm seed npm run db:seed -- --workday
 preview ps
 ```
 
-From another network, open the app URL in a fresh browser session. Confirm HTTP redirects to HTTPS, the certificate is trusted, and the tester login reaches Merajut. The mailbox has its own QA gate. Share the app URL and individual gate logins privately. Reserve the seeded `DEMO_PASSWORD` for QA that needs access to every demo role, including admin. For customer-only tests, use a synthetic signup and have QA relay its verification code from the test mailbox.
+From another network, open the app URL in a fresh browser session. Confirm HTTP redirects to HTTPS, the certificate is trusted, and the catalog opens directly. Confirm the mailbox asks for QA credentials. Reserve the seeded `DEMO_PASSWORD` for QA that needs access to every demo role, including admin. For customer-only tests, use a synthetic signup and have QA relay its verification code from the test mailbox.
 
 In the loopback example, open the app at `https://localhost:3170` and the mailbox at `https://127.0.0.1:3170`. The test guide shows how to trust the loopback certificate for the smoke run. Preview payments and messaging use simulation. The proxy is the only service with published ports. [Preview verification and pilot steps](docs/TEST-RUN-GUIDEBOOK.md#rfc-0003-private-preview-and-pilot--26-november-2026-wib)
 

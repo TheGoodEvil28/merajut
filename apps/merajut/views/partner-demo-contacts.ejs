@@ -1,0 +1,33 @@
+<%- include('header') %>
+<section class="section admin-page">
+  <a class="back" href="/pengelola/mitra">Mitra penjahit</a>
+  <header class="page-heading admin-heading">
+    <div><h1>Kontak uji</h1><p>Siapkan undangan simulasi untuk calon mitra.</p></div>
+    <a class="button secondary" href="/mitra/demo">Buka demo penjahit</a>
+  </header>
+  <div class="workflow-layout">
+    <div class="stack">
+      <form class="card stack" action="/pengelola/mitra/kontak-uji" method="post">
+        <h2>Tambah kontak</h2>
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <label><span class="field-label">Nama panggilan</span><input name="name" required minlength="2" maxlength="80" placeholder="Penjahit Uji"></label>
+        <p class="form-help muted">Merajut membuat identitas sintetis untuk kontak ini. Gunakan nama contoh.</p>
+        <button>Simpan kontak uji</button>
+      </form>
+      <% for (const contact of contacts) { %>
+        <article class="card stack">
+          <div class="section-caption"><h2><%= contact.name %></h2><span class="status" data-tone="<%= contact.accepted_at ? 'complete' : 'neutral' %>"><%= statusFor(contact) %></span></div>
+          <a class="button secondary" href="/pengelola/mitra/kontak-uji/<%= contact.id %>">Kelola undangan <%= contact.name %></a>
+        </article>
+      <% } %>
+    </div>
+    <section class="card stack"><h2>Demo mandiri 24 jam terakhir</h2>
+      <dl class="summary-list">
+        <div><dt>Demo dimulai</dt><dd><%= activity.started %></dd></div>
+        <div><dt>Undangan diterima peserta</dt><dd><%= activity.joined %></dd></div>
+        <% if (activity.seconds !== null) { %><div><dt>Rata-rata waktu hingga bergabung</dt><dd><%= activity.seconds %> detik</dd></div><% } %>
+      </dl>
+    </section>
+  </div>
+</section>
+<%- include('footer') %>

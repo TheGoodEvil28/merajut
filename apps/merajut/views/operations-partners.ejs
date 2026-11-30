@@ -2,7 +2,11 @@
 <section class="section admin-page">
   <header class="page-heading admin-heading">
     <div><h1>Mitra penjahit</h1><p>Kelola kontak, profil publik, dan layanan penjahit.</p></div>
-    <a class="button" href="/pengelola/mitra/baru"><%- include('icon',{name:'plus'}) %>Tambah mitra</a>
+    <div class="actions">
+      <% if (partnerDemo) { %><a class="button secondary" href="/pengelola/mitra/kontak-uji">Kontak uji</a><% } %>
+      <% if (partnerPilot) { %><a class="button secondary" href="/pengelola/mitra/pilot">Pendaftaran pilot</a><% } %>
+      <a class="button" href="/pengelola/mitra/baru"><%- include('icon',{name:'plus'}) %>Tambah mitra</a>
+    </div>
   </header>
   <% if (!shops.length) { %><div class="queue-empty"><strong>Belum ada mitra.</strong><p>Tambahkan profil dan layanan penjahit untuk membuka katalog.</p></div><% } %>
   <div class="partner-directory"><% for (const shop of shops) { %>

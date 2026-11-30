@@ -9,6 +9,11 @@ export function pruneExpiredCredentials(pool) {
       SELECT id FROM inbound_binding_challenges WHERE expires_at<=now() LIMIT 500)`);
     await db.query(`DELETE FROM account_challenges WHERE id IN (
       SELECT id FROM account_challenges WHERE expires_at<=now() LIMIT 500)`);
+    await db.query(`DELETE FROM partner_demo_contacts WHERE id IN (
+      SELECT id FROM partner_demo_contacts WHERE expires_at<=now() LIMIT 500)`);
+    await db.query(`DELETE FROM partner_pilot_enrollments WHERE id IN (
+      SELECT id FROM partner_pilot_enrollments WHERE updated_at<=now()-interval '30 days' LIMIT 500)
+      AND updated_at<=now()-interval '30 days'`);
   });
 }
 

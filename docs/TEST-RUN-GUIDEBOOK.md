@@ -2,6 +2,36 @@
 
 Update this guide with every change. Record the affected roles, prerequisites, steps, expected results, verification method, and any unverified behavior.
 
+## RFC-0005 Simulasi kontak dan undangan grup uji · 30 November 2026 UTC
+
+Gunakan Compose dengan migrasi `015_partner_test_invitations.sql` dan basis data sintetis yang terpisah dari preview aktif. Jalankan web dan worker dengan `PARTNER_DEMO_ENABLED=1`, pembayaran demo, dan HTTPS loopback. Siapkan satu operator pengelola dan dua profil browser. Untuk menguji pilot di QA, aktifkan `PARTNER_PILOT_ENABLED=1` dengan sesi, secret, nomor, dan tautan grup fixture yang terpisah. Kirim event bertanda tangan dari dalam jaringan QA. [Cara menjalankan](../README.md#try-simulated-group-invitations) · [RFC-0005](rfc/RFC-0005-MERAJUT-WHATSAPP-TEST-INVITATIONS.md)
+
+| Peran | Langkah | Hasil yang diharapkan |
+| --- | --- | --- |
+| Admin dan penjahit demo | Buka **Mitra → Kontak uji**, masukkan nama contoh, dan simpan. Tinjau dan pilih **Kirim undangan simulasi**. Ulangi permintaan kirim yang sama, buat tautan peserta, lalu salin ke profil browser lain. Peserta memilih **Buka undangan → Terima undangan**. Muat ulang halaman admin. | Satu pekerjaan diproses worker dan satu undangan diterima di browser peserta. Admin melihat **Bergabung dalam simulasi**. Muat ulang halaman admin tidak mengganti tautan. |
+| Pengunjung | Buka **Coba sebagai penjahit → Mulai simulasi** di profil terpisah. Terima undangan dan akhiri demo. Coba buka tautan berpasangan yang sudah dipakai, tautan kedaluwarsa, dan halaman admin. | Demo mandiri memiliki undangan sendiri. Tautan bekas dan kedaluwarsa ditolak. Halaman admin memerlukan hak operator pengelola. |
+| Admin dan peserta pilot | Masuk sebagai penjahit. Dari **Daftar pilot penjahit** isi nomor fixture dan beri persetujuan. Buat kode. Kirim event OpenWA `message.received` dengan isi kode dan tanda tangan HMAC ke callback privat, pertama dari nomor salah, lalu dari nomor yang cocok. Konfirmasi di browser asal. Admin memilih **Kirim undangan lewat web**. Periksa tujuan tautan tanpa mengikutinya, catat keanggotaan fixture, lalu ganti nomor atau cabut persetujuan. | Tanda tangan, sesi gateway, nomor, dan sesi browser diverifikasi. Undangan tersedia hanya setelah admin menyetujui. Status bergabung dicatat terpisah. Ganti nomor atau cabut izin menutup akses tautan di Merajut. Callback pilot mengembalikan `404` dari origin Caddy. |
+| Pelanggan, penjahit lama, dan admin | Ulangi tiga smoke test Chromium. Dari akun pelanggan, ajukan pesanan, terima penawaran dan fitting, bayar dalam mode demo, dan periksa serah terima. Dari akun penjahit, periksa pesanan dan pengalihan percakapan simulasi. | Pelanggan melihat status dan riwayatnya. Penjahit hanya melihat pekerjaan sesuai cakupan usahanya. Koordinasi pesanan serta undangan uji memiliki riwayat masing-masing. |
+
+**Hasil uji.** `npm run check`, validasi Compose dan Caddy, `git diff --check`, 30 uji integrasi PostgreSQL, dan tiga smoke test Chromium lama lulus. Pengujian yang menulis data dijalankan di `merajut-rfc5-qa`. Uji integrasi mencakup undangan duplikat, tautan kedaluwarsa, akses lintas sesi, tanda tangan salah, nomor salah, lookup `@lid` tiruan, dan reset persetujuan saat nomor diganti. Chromium 390 px memverifikasi demo mandiri, kirim dan buka undangan dari dua browser, muat ulang, penolakan pengulangan tautan, pilot dengan bukti bertanda tangan sintetis, persetujuan admin, pengalihan privat, pencatatan bergabung, dan pencabutan.
+
+**Belum diuji.** Pengiriman kode dengan handset WhatsApp, permintaan keanggotaan pada grup sungguhan, verifikasi email eksternal, dan pengujian pada preview publik. Validasi lookup `@lid` menggunakan respon fixture sesuai struktur versi gateway terpasang. Pengiriman pesan undangan WhatsApp dari OpenWA masih tahap berikutnya.
+
+## Akses publik ke preview · 30 November 2026 UTC
+
+Gunakan browser dengan sesi baru. Untuk regresi, jalankan [preview HTTPS](../README.md#run-an-https-preview) di proyek Compose terpisah dengan basis data sintetis, pembayaran demo, pesan simulasi, akun pelanggan, penjahit, dan admin, serta kredensial kotak masuk QA. Lihat langkah Chromium di bawah untuk menyiapkan sertifikat lokal dan variabel pengujian.
+
+| Peran | Langkah | Hasil yang diharapkan |
+| --- | --- | --- |
+| Pengunjung | Buka `https://merajut.andikanugra.my.id/` dari browser baru. Buka juga `/login` dan `/pengelola` tanpa sesi Merajut. | Katalog dan halaman **Masuk** terbuka langsung. `/pengelola` mengarahkan pengunjung ke login Merajut. |
+| QA | Dari VM, buka `https://127.0.0.1:3170/messages` tanpa kredensial. Pada preview QA terpisah, ulangi dengan akun QA dan buka pesan verifikasi sintetis. | Kotak masuk meminta autentikasi dan menampilkan pesan setelah login QA. |
+| Pelanggan, penjahit, dan admin | Jalankan tiga smoke test Chromium di preview QA. Ulangi alur penawaran dan pengerjaan, serah terima, serta pengalihan simulasi WhatsApp antara pelanggan dan penjahit. | Akun dapat masuk sesuai peran. Penawaran, pembayaran demo, pesan simulasi, dan serah terima dapat diselesaikan dari ruang kerja terkait. |
+| Pengelola infrastruktur | Jalankan `preview config --quiet` dan `preview exec -T proxy caddy validate --config /etc/caddy/Caddyfile`. Periksa `/health/ready` dan coba akses `/webhooks/openwa` dari URL publik. | Konfigurasi valid. Readiness mengembalikan `200` dan jalur callback publik mengembalikan `404`. |
+
+**Hasil uji.** Validasi Compose dan Caddy serta pemeriksaan sintaks JavaScript lulus. Pada proyek QA terpisah, 28 uji integrasi dan tiga smoke test Chromium lulus. Permintaan tanpa kredensial ke kotak masuk menerima `401`. Akun QA berhasil membaca pesan dan menyelesaikan verifikasi sintetis. Setelah proxy preview aktif diperbarui, Chromium dari VM membuka katalog melalui URL publik tanpa login Tester dan `/pengelola` mengarah ke `/login`. Readiness publik mengembalikan `200`, callback publik `404`, dan kotak masuk preview aktif tetap meminta kredensial QA. HTTP loopback beralih ke HTTPS dengan `308`. URL HTTP publik melalui tunnel mengembalikan `200`.
+
+**Belum diuji.** Akses dari perangkat di jaringan lain, transaksi Midtrans sungguhan, dan pengiriman WhatsApp langsung.
+
 ## Centang persetujuan WhatsApp · 28 November 2026 UTC
 
 Gunakan sesi admin pada preview QA dengan pengiriman simulasi, satu grup uji, dan satu profil mitra dengan nomor sintetis.
@@ -212,18 +242,18 @@ The initial two-message test concluded with outbound work paused and a pending l
 
 ## RFC-0003 private preview and pilot · 26 November 2026 WIB
 
-Use Docker Compose with Linux containers, Node 22, Playwright Chromium, and an isolated synthetic database. Prepare separate tester and QA gate credentials and three Merajut demo sessions for the customer, admin, and existing tailor. The maintainer uses the `preview` command and project name from the README. [Preview setup](../README.md#run-a-private-https-preview) · [RFC-0003](rfc/RFC-0003-MERAJUT-PRIVATE-PREVIEW-AND-PILOT.md)
+Use Docker Compose with Linux containers, Node 22, Playwright Chromium, and an isolated synthetic database. Prepare QA mailbox credentials and three Merajut demo sessions for the customer, admin, and existing tailor. The maintainer uses the `preview` command and project name from the README. [Preview setup](../README.md#run-an-https-preview) · [RFC-0003](rfc/RFC-0003-MERAJUT-PRIVATE-PREVIEW-AND-PILOT.md)
 
 | Check | Steps | Expected result |
 | --- | --- | --- |
-| Preview access | Run `preview config --quiet`, build, start, and seed a fresh preview. Open the HTTP app URL, then the HTTPS app and mailbox in fresh sessions. Try the tester login at both gates and the QA login at the mailbox. | HTTP redirects to HTTPS. A fresh session receives a login challenge. Testers can reach Merajut, and QA can reach its test mailbox. The proxy is the only published service. |
-| VM access for invited testers | Set both DNS names and allow TCP 80 and 443 on the VM. From another network, open the app over HTTP, follow the redirect, and sign in with a tester gate account. Open the mail hostname with the same login, then with the QA login. Complete a synthetic customer signup and have QA relay its verification code. | Both hostnames use trusted certificates. The app opens for a tester. The mailbox returns an authentication challenge for the tester and opens for QA. The customer can sign in with the verified signup. |
+| Preview access | Run `preview config --quiet`, build, start, and seed a fresh preview. Open the HTTP app URL, then the HTTPS app and mailbox in fresh sessions. Open the mailbox with the QA login. | Caddy redirects HTTP to HTTPS. A fresh session opens the app catalog. The mailbox challenges visitors and opens for QA. The proxy is the only published service. |
+| VM access | Set both DNS names and allow TCP 80 and 443 on the VM. From another network, open the app and mailbox. Open the mailbox with the QA login, complete a synthetic customer signup, and have QA relay its verification code. | Both hostnames use trusted certificates. The app opens directly. The mailbox returns an authentication challenge and opens for QA. The customer can sign in with the verified signup. |
 | Sessions and client limits | Sign in to Merajut from two clients on different networks or addresses and compare their login rate-limit headers. Sign in as the second demo customer and open a known order owned by the first. | The HTTPS session cookie is Secure and HttpOnly. Each client has its own allowance. The order is available only to authorized roles. |
 | Order journeys | Run the three loopback smoke commands below. On a hosted preview, repeat the tasks manually from an invited session. | Customer, admin, and existing tailor sign-ins work. Delivery with fitting and payment retry, simulated chat handoff, and verified guest pickup complete. Account verification and recovery email links open at the canonical HTTPS origin. |
-| Restart recovery | Check readiness and the admin's **Operasional** heartbeat, run `preview restart web worker`, then check both again. | The authenticated readiness route returns 200 and the worker heartbeat advances after restart. Existing requests and order history remain readable. |
+| Restart recovery | Check readiness and the admin's **Operasional** heartbeat, run `preview restart web worker`, then check both again. | The readiness route returns 200 and the worker heartbeat advances after restart. Existing requests and order history remain readable. |
 | Encrypted restore | With `MERAJUT_BACKUP_PASSPHRASE` in the process environment, run `node --env-file=.env.preview scripts/db-backup.js save merajut-preview-qa <backup-file>`. Then run `node --env-file=.env.preview scripts/db-backup.js rehearse merajut-preview-qa <backup-file> <request-uuid>`. Use the project name for the running preview and the full UUID from a known completed order's request URL. | Counts match the preview. The order read model opens the restored request and reports its status and event types. The rehearsal database is removed afterward. |
 
-For the loopback smoke, run `preview cp proxy:/data/caddy/pki/authorities/local/root.crt .preview-secrets/preview-root.crt` and set `NODE_EXTRA_CA_CERTS` to that file's absolute path. Set `APP_ORIGIN=https://localhost:3170` and `MAIL_ORIGIN=https://127.0.0.1:3170` for the example ports. Supply the tester's `PREVIEW_APP_USER` and `PREVIEW_APP_PASSWORD`, and the QA mailbox's `PREVIEW_MAIL_USER` and `PREVIEW_MAIL_PASSWORD` from the private configuration. The smoke scripts accept loopback origins.
+For the loopback smoke, run `preview cp proxy:/data/caddy/pki/authorities/local/root.crt .preview-secrets/preview-root.crt` and set `NODE_EXTRA_CA_CERTS` to that file's absolute path. Set `APP_ORIGIN=https://localhost:3170` and `MAIL_ORIGIN=https://127.0.0.1:3170` for the example ports. Supply the QA mailbox's `PREVIEW_MAIL_USER` and `PREVIEW_MAIL_PASSWORD` from the private configuration. The smoke scripts accept loopback origins.
 
 ```sh
 node --env-file=.env.preview scripts/browser-smoke.js

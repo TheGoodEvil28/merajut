@@ -1,0 +1,12 @@
+<%- include('header') %>
+<section class="narrow section">
+  <a class="back" href="/mitra/demo">Demo penjahit</a>
+  <h1>Buka undangan simulasi</h1>
+  <p>Konfirmasi untuk menautkan undangan ke browser ini.</p>
+  <form class="card stack" action="/mitra/demo/tautkan" method="post">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <label><span class="field-label">Kode peserta</span><input name="code" data-demo-proof required minlength="64" maxlength="64" autocomplete="off" spellcheck="false"></label>
+    <button>Buka undangan</button>
+  </form>
+</section>
+<%- include('footer') %>

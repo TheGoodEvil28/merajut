@@ -24,6 +24,8 @@ import { dispatchPanel } from '../apps/merajut/whatsapp-dispatch.js';
 import { mockDispatchGateway, openwaGateway } from '../apps/merajut/whatsapp-gateway.js';
 import { finishDispatch, processDispatch } from '../apps/merajut/whatsapp-worker.js';
 import { processDispatchInbox } from '../apps/merajut/whatsapp-inbox.js';
+import { deliverDemoInvitation } from '../apps/merajut/partner-demo.js';
+import { partnerPilotSettings } from '../apps/merajut/partner-pilot.js';
 
 function browserClient(base) {
   const cookies = new Map();
@@ -78,6 +80,145 @@ async function serve(t,pool,options) {
   t.after(() => new Promise(resolve=>server.close(resolve)));
   return base;
 }
+
+test('partner demo isolates participants and delivers a single invitation from the admin dashboard', async t => {
+  const { pool } = await isolatedDatabase(t);
+  await migrate(pool);
+  const password = token();
+  await seed(pool,password);
+  const base = await serve(t,pool);
+  const admin = browserClient(base);
+  const participant = browserClient(base);
+  const second = browserClient(base);
+  const solo = browserClient(base);
+  const path = '/pengelola/mitra/kontak-uji';
+  for (const client of [admin,participant,second,solo]) await client.request('/api/v1/session');
+
+  await admin.request('/api/v1/session',{body:{email:seedEmails.operator,password}});
+  await participant.request(path,{body:{name:'Penjahit Demo'},status:401});
+  const contact = await admin.request(path,{body:{name:'Penjahit Uji'},status:201});
+  assert.deepEqual(await admin.request(path,{body:{name:' penjahit uji '}}),{id:contact.id,existing:true});
+  const detail = `${path}/${contact.id}`;
+  assert.match(await admin.request(detail,{raw:true}), /Pratinjau undangan/);
+  const { url } = await admin.request(detail+'/tautan',{body:{}});
+  const pairing = new URL(url);
+  assert.equal(pairing.origin,base);
+  assert.equal(pairing.pathname,'/mitra/demo/tautkan');
+  assert.match(await participant.request(pairing.pathname,{raw:true}), /Kode peserta/);
+  const code = pairing.hash.slice(1);
+  const old = await admin.request(detail+'/tautan',{body:{}});
+  await participant.request(pairing.pathname,{body:{code},status:409});
+  const currentCode = new URL(old.url).hash.slice(1);
+  await participant.request(pairing.pathname,{body:{code:currentCode}});
+  await second.request(pairing.pathname,{body:{code:currentCode},status:409});
+  await participant.request('/mitra/demo/terima',{body:{},status:409});
+  await Promise.all([admin.request(detail+'/kirim',{body:{}}),admin.request(detail+'/kirim',{body:{}})]);
+  assert.deepEqual((await Promise.all([deliverDemoInvitation(pool),deliverDemoInvitation(pool)])).sort(),[false,true]);
+  assert.match(await participant.request('/mitra/demo',{raw:true}), /Diterima simulator/);
+  assert.doesNotMatch(await second.request('/mitra/demo',{raw:true}), /Penjahit Uji/);
+  await participant.request('/mitra/demo/terima',{body:{}});
+  await participant.request('/mitra/demo/terima',{body:{}});
+  assert.match(await admin.request(detail,{raw:true}), /Bergabung dalam simulasi/);
+  await admin.request(detail+'/batalkan',{body:{},status:409});
+  await solo.request('/mitra/demo/mulai',{body:{},status:201});
+  assert.equal(await deliverDemoInvitation(pool),true);
+  assert.doesNotMatch(await solo.request('/mitra/demo',{raw:true}), /Penjahit Uji/);
+  await solo.request('/mitra/demo/terima',{body:{}});
+  await solo.request('/mitra/demo/keluar',{body:{}});
+  assert.match(await solo.request('/mitra/demo',{raw:true}), /Mulai simulasi/);
+  assert.equal((await solo.request('/api/v1/session')).user,null);
+
+  const expired = await admin.request(path,{body:{name:'Kontak Kadaluarsa'},status:201});
+  const expiredLink = await admin.request(`${path}/${expired.id}/tautan`,{body:{}});
+  await pool.query(`UPDATE partner_demo_contacts SET pairing_expires_at=now()-interval '1 second' WHERE id=$1`,[expired.id]);
+  await second.request(pairing.pathname,{body:{code:new URL(expiredLink.url).hash.slice(1)},status:409});
+  await admin.request(`${path}/${expired.id}/batalkan`,{body:{}});
+  await admin.request(`${path}/${expired.id}/kirim`,{body:{},status:409});
+});
+
+test('pilot invitations require WhatsApp proof, the original session, and current admin approval', async t => {
+  const { pool } = await isolatedDatabase(t);
+  await migrate(pool);
+  const password = token();
+  await seed(pool,password);
+  const webhookSecret = token();
+  const group = 'https://chat.whatsapp.com/merajut-test-fixture';
+  const sessionId = randomUUID();
+  const lookupKey = token();
+  const alias = '412345678901000@lid';
+  const lookup = createServer((req,res) => {
+    if (req.url !== `/api/sessions/${sessionId}/contacts/${encodeURIComponent(alias)}/phone` || req.headers['x-api-key'] !== lookupKey) {
+      res.writeHead(403).end();
+      return;
+    }
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({contactId:alias,phone:'6281200000104'}));
+  });
+  lookup.listen(0,'127.0.0.1');
+  await once(lookup,'listening');
+  t.after(() => new Promise(resolve => lookup.close(resolve)));
+  const pilot = partnerPilotSettings({ PARTNER_PILOT_ENABLED:'1', PILOT_WHATSAPP_NUMBER:'6280000000101',
+    PILOT_WHATSAPP_GROUP_LINK:group, PILOT_OPENWA_SESSION_ID:sessionId, PILOT_OPENWA_WEBHOOK_SECRET:webhookSecret,
+    PILOT_OPENWA_LOOKUP_URL:'http://127.0.0.1:' + lookup.address().port, PILOT_OPENWA_LOOKUP_KEY:lookupKey },dispatchSettings());
+  const base = await serve(t,pool,{pilot});
+  const owner = browserClient(base);
+  const otherSession = browserClient(base);
+  const outsider = browserClient(base);
+  const admin = browserClient(base);
+  const path = '/mitra/pilot';
+  const reviewPath = '/pengelola/mitra/pilot';
+  for (const client of [admin,owner,otherSession,outsider]) await client.request('/api/v1/session');
+  await owner.request('/api/v1/session',{body:{email:seedEmails.provider,password}});
+  await otherSession.request('/api/v1/session',{body:{email:seedEmails.provider,password}});
+  await outsider.request('/api/v1/session',{body:{email:seedEmails.otherCustomer,password}});
+  await admin.request('/api/v1/session',{body:{email:seedEmails.operator,password}});
+  await owner.request(reviewPath,{body:{},status:403});
+  const details = {name:'Mitra Pilot',phone:'0812 0000 0102',consent:'yes'};
+  await owner.request(path,{body:{...details,consent:'no'},status:422});
+  const { code } = await owner.request(path,{body:details,status:201});
+  const enrollment = await pool.query(`SELECT id,revision,phone FROM partner_pilot_enrollments WHERE pilot_id=$1`,[pilot.sessionId]).then(result=>result.rows[0]);
+  assert.equal(enrollment.phone,'6281200000102');
+  const review = reviewPath+'/'+enrollment.id;
+  await admin.request(review,{body:{action:'approve',revision:enrollment.revision},status:409});
+  await owner.request(path+'/undangan',{raw:true,status:404});
+
+  const deliver = async (chatId, signatureSecret = webhookSecret, session = pilot.sessionId, proofCode = code) => {
+    const payload = JSON.stringify({event:'message.received',sessionId:session,idempotencyKey:randomUUID(),timestamp:new Date().toISOString(),
+      data:{chatId,from:chatId,fromMe:false,type:'text',body:'MERAJUT PILOT '+proofCode,timestamp:Math.floor(Date.now()/1000)}});
+    return fetch(base+'/webhooks/openwa-pilot',{method:'POST',body:payload,headers:{'content-type':'application/json',
+      'x-openwa-signature':'sha256='+createHmac('sha256',signatureSecret).update(payload).digest('hex')}});
+  };
+  const chatId = enrollment.phone+'@s.whatsapp.net';
+  assert.equal((await deliver(chatId,token())).status,401);
+  assert.equal((await deliver(chatId,webhookSecret,randomUUID())).status,204);
+  assert.equal((await deliver('6281200000103@c.us')).status,204);
+  assert.equal((await deliver(alias)).status,204);
+  await owner.request(path+'/konfirmasi',{body:{},status:409});
+  assert.equal((await deliver(chatId)).status,204);
+  assert.equal((await deliver(chatId)).status,204);
+  await otherSession.request(path+'/konfirmasi',{body:{},status:409});
+  await owner.request(path+'/konfirmasi',{body:{}});
+  await admin.request(review,{body:{action:'approve',revision:enrollment.revision},status:409});
+  await admin.request(review,{body:{action:'approve',revision:2,businessId:randomUUID()},status:409});
+  await admin.request(review,{body:{action:'approve',revision:2}});
+  const page = await owner.request(path,{raw:true});
+  assert.match(page,/Buka undangan grup uji/);
+  assert.doesNotMatch(page,/chat\.whatsapp\.com/);
+  assert.ok((await owner.request(path+'/undangan',{raw:true,status:302})).includes(group));
+  await outsider.request(path+'/undangan',{raw:true,status:404});
+  await admin.request(review,{body:{action:'joined',revision:3}});
+  assert.match(await owner.request(path,{raw:true}), /Bergabung/);
+  const changed = await owner.request(path,{body:{...details,phone:'0812 0000 0104'},status:201});
+  await owner.request(path+'/undangan',{raw:true,status:404});
+  assert.equal((await deliver(alias,webhookSecret,pilot.sessionId,changed.code)).status,204);
+  await owner.request(path+'/konfirmasi',{body:{}});
+  await owner.request(path+'/cabut',{body:{}});
+  const state = await pool.query('SELECT code_digest,withdrawn_at,approved_at,joined_at FROM partner_pilot_enrollments WHERE id=$1',[enrollment.id]).then(result=>result.rows[0]);
+  assert.ok(state.withdrawn_at);
+  assert.equal(state.code_digest,state.approved_at);
+  assert.equal(state.approved_at,state.joined_at);
+  assert.equal(state.joined_at,null);
+  assert.match(await admin.request(reviewPath,{raw:true}), /Belum ada pendaftaran/);
+});
 
 test('Merajut name upgrade preserves fixture identity, proof links and active sessions', async t => {
   const {pool} = await isolatedDatabase(t);

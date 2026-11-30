@@ -34,6 +34,9 @@ import { dispatchSettings } from './whatsapp-config.js';
 import { dispatchPanel, dispatchLabels } from './whatsapp-dispatch.js';
 import { followupLabels } from './whatsapp-followup.js';
 import { verifyDispatchWebhook, recordDispatchWebhook } from './whatsapp-inbox.js';
+import { partnerDemoEnabled } from './partner-demo.js';
+import { partnerPilotSettings, recordPilotProof } from './partner-pilot.js';
+import { partnerDemoRouter, partnerPilotRouter } from './partner-invitation-routes.js';
 
 function cookie(req, name) {
   const entry = req.headers.cookie?.split(';').map(pair => pair.trim()).find(pair => pair.startsWith(name + '='));
@@ -53,7 +56,7 @@ function requireUser(...roles) {
   return (req, res, next) => {
     if (!req.actor) {
       if (req.method === 'GET' && !req.originalUrl.startsWith('/api/')) {
-        const nextPath = requestDestination(req.originalUrl, req.app.locals.intakeEnabled);
+        const nextPath = requestDestination(req.originalUrl, req.app.locals);
         return res.redirect(nextPath ? '/login?next=' + encodeURIComponent(nextPath) : '/login');
       }
       throw new AppError(401, 'AUTH_REQUIRED', 'Sign in to continue.');
@@ -72,14 +75,22 @@ const legacySessionCookie = 'marajut_session';
 const legacyCsrfCookie = 'marajut_csrf';
 const sessionValue = req => cookie(req,sessionCookie) ?? cookie(req,legacySessionCookie);
 
-function requestDestination(value, intakeEnabled) {
+function requestDestination(value, { intakeEnabled, partnerPilot }) {
   if (intakeEnabled && value === '/workspace/intake') return value;
+  if (partnerPilot && value === '/mitra/pilot') return value;
   if (typeof value !== 'string') return null;
   const candidate = /^\/requests\/(?:new\?service=)?([0-9a-f-]+)$/i.exec(value);
   return candidate && input.id.safeParse(candidate[1]).success ? value : null;
 }
 
-export function createApp(pool, { origin = 'http://localhost:3100', mode = messagingMode(), payments = paymentSettings(), gateway = midtrans(payments), dispatch = dispatchSettings() } = {}) {
+function signInDestination(actor, nextPath) {
+  return nextPath && (actor?.role === 'customer' || (nextPath === '/mitra/pilot' && actor?.role === 'provider'))
+    ? nextPath : '/workspace';
+}
+
+export function createApp(pool, { origin = 'http://localhost:3100', mode = messagingMode(), payments = paymentSettings(),
+  gateway = midtrans(payments), dispatch = dispatchSettings(), demo = partnerDemoEnabled(),
+  pilot = partnerPilotSettings(process.env,dispatch) } = {}) {
   const app = express();
   messagingMode(mode);
   const expectedOrigin = new URL(origin).origin;
@@ -137,6 +148,8 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
   app.locals.paymentMode = payments.mode;
   app.locals.partnerContact = input.phone.safeParse(process.env.ADMIN_WHATSAPP).data;
   app.locals.intakeEnabled = mode === 'simulated' && simulatedInbound();
+  app.locals.partnerDemo = demo;
+  app.locals.partnerPilot = Boolean(pilot);
   app.use('/assets/vendor/lenis', express.static(fileURLToPath(new URL('../../node_modules/lenis/dist/', import.meta.url)), {
     index: false, dotfiles: 'ignore', lerp: 0.06
   }));
@@ -178,6 +191,13 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
     }
     res.sendStatus(204);
   });
+  if (pilot) {
+    app.post('/webhooks/openwa-pilot',express.raw({type:'application/json',limit:'16kb',inflate:false}),async (req,res) => {
+      const event = verifyDispatchWebhook(req.body,req.get('x-openwa-signature'),pilot);
+      await recordPilotProof(pool,pilot,event);
+      res.sendStatus(204);
+    });
+  }
   app.use(express.json({ limit: '16kb' }));
   app.post('/webhooks/midtrans', async (req,res) => {
     await paymentNotification(pool,req.body,payments,gateway);
@@ -237,8 +257,8 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
     finish(req,res,{received:true},'/mitra/daftar?sent=1',202);
   });
   app.get('/login', (req, res) => {
-    const nextPath = requestDestination(req.query.next, app.locals.intakeEnabled);
-    if (req.actor) return res.redirect((req.actor.role === 'customer' && nextPath) || '/workspace');
+    const nextPath = requestDestination(req.query.next, app.locals);
+    if (req.actor) return res.redirect(signInDestination(req.actor,nextPath));
     const shopLogin = req.query.ruang === 'usaha';
     res.render('login', { title: shopLogin ? 'Masuk ke ruang usaha' : 'Masuk', shopLogin, message: null, nextPath, reset:req.query.reset === '1' });
   });
@@ -255,10 +275,10 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
       return startSession(db, userId);
     });
     setSession(res,value);
-    const nextPath = requestDestination(req.body?.next, app.locals.intakeEnabled);
+    const nextPath = requestDestination(req.body?.next, app.locals);
     if (nextPath && !wantsJson(req)) {
       const actor = await sessionUser(pool, value);
-      return res.redirect(303, actor?.role === 'customer' ? nextPath : '/workspace');
+      return res.redirect(303,signInDestination(actor,nextPath));
     }
     finish(req, res, { signedIn: true }, '/workspace');
   });
@@ -583,7 +603,10 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
       authenticated, customer, finish, sessionValue
     }));
   }
-  app.use(operationsRouter(pool,{operator:requireUser('operator'),provider,finish,dispatch}));
+  const operator = requireUser('operator');
+  if (demo) app.use(partnerDemoRouter(pool,{operator,cookie,commonCookie,publicOrigin:expectedOrigin,finish}));
+  if (pilot) app.use(partnerPilotRouter(pool,pilot,{participant,operator,finish,sessionValue,cookie,commonCookie}));
+  app.use(operationsRouter(pool,{operator,provider,finish,dispatch}));
 
   app.use((req, res, next) => next(new AppError(404, 'NOT_FOUND', 'This page is unavailable.')));
   app.use((error, req, res, next) => {
@@ -605,7 +628,7 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
       const message = problem.status === 401 ? 'Periksa kembali email dan kata sandi.' : displayError(problem);
       return res.status(problem.status).render('login', {
         title: 'Masuk', shopLogin: req.body?.ruang === 'usaha', message,
-        nextPath: requestDestination(req.body?.next, app.locals.intakeEnabled)
+        nextPath: requestDestination(req.body?.next, app.locals)
       });
     }
     res.status(problem.status).render('error', { title: 'Halaman tidak tersedia', message: displayError(problem) });
@@ -614,7 +637,8 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
 }
 
 function displayError(problem) {
-  if (['INVALID_PROOF','ACCOUNT_MISMATCH','NAME_REQUIRED','SIGNED_IN','REAUTH_REQUIRED','WORK_UNAVAILABLE','PAYMENT_UNAVAILABLE'].includes(problem.code)) return problem.message;
+  if (['INVALID_PROOF','ACCOUNT_MISMATCH','NAME_REQUIRED','SIGNED_IN','REAUTH_REQUIRED','WORK_UNAVAILABLE','PAYMENT_UNAVAILABLE',
+    'INVALID_TEST_INVITATION'].includes(problem.code)) return problem.message;
   if (problem.code === 'INVALID_QUOTE_TOTAL') return 'Masukkan total penawaran antara Rp1 dan Rp100.000.000.';
   if (problem.code === 'INVALID_ETA') return 'Pilih perkiraan selesai mulai hari ini.';
   const messages = {

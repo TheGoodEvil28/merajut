@@ -1,0 +1,35 @@
+<%- include('header') %>
+<% const base = '/pengelola/mitra/kontak-uji/' + contact.id; %>
+<section class="section admin-page">
+  <a class="back" href="/pengelola/mitra/kontak-uji">Kontak uji</a>
+  <header class="page-heading admin-heading"><div><h1>Undang ke grup uji</h1><p><%= contact.name %> · <%= status %></p></div></header>
+  <% if (duplicate) { %><p class="notice" role="status">Kontak dengan nama ini sudah ada.</p><% } %>
+  <div class="workflow-layout">
+    <section class="card stack"><h2>Pratinjau undangan</h2>
+      <dl class="summary-list">
+        <div><dt>Penerima</dt><dd><%= contact.name %></dd></div>
+        <div><dt>Kontak sintetis</dt><dd><code>UJI-<%= contact.id.slice(0,8).toUpperCase() %></code></dd></div>
+        <div><dt>Grup</dt><dd><%= group %></dd></div>
+      </dl>
+      <p>Halo, <%= contact.name %>. Merajut mengundang Anda mencoba <%= group %>. Buka kotak masuk demo untuk menerima undangan.</p>
+      <% if (active && !contact.queued_at) { %>
+        <form action="<%= base %>/kirim" method="post"><input type="hidden" name="_csrf" value="<%= csrf %>"><button>Kirim undangan simulasi</button></form>
+      <% } %>
+      <% if (active && contact.queued_at && !contact.delivered_at) { %><a href="<%= base %>">Periksa status pengiriman</a><% } %>
+      <% if (active && !contact.accepted_at) { %>
+        <form action="<%= base %>/batalkan" method="post"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="secondary">Batalkan undangan</button></form>
+      <% } %>
+    </section>
+    <section class="card stack"><h2>Akses peserta</h2>
+      <% if (pairing) { %>
+        <label><span class="field-label">Tautan peserta</span><input type="url" readonly value="<%= pairing %>"></label>
+        <p class="muted">Salin tautan ke browser peserta. Tautan berlaku hingga satu jam dan dapat dikonfirmasi sekali.</p>
+      <% } %>
+      <% if (contact.paired) { %><p>Browser peserta sudah terhubung.</p>
+      <% } else if (active) { %>
+        <form action="<%= base %>/tautan" method="post"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="secondary"><%= pairing ? 'Buat tautan baru' : 'Buat tautan peserta' %></button></form>
+      <% } %>
+    </section>
+  </div>
+</section>
+<%- include('footer') %>

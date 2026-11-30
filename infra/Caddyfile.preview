@@ -5,12 +5,8 @@
 }
 
 {$PREVIEW_ORIGIN} {
-	@private_dispatch path /webhooks/openwa /webhooks/openwa/*
+	@private_dispatch path /webhooks/openwa /webhooks/openwa/* /webhooks/openwa-pilot /webhooks/openwa-pilot/*
 	respond @private_dispatch 404
-	basic_auth bcrypt "Merajut preview" {
-		import /run/secrets/preview_testers
-		import /run/secrets/preview_qa
-	}
 	reverse_proxy web:3100 {
 		header_up -Authorization
 	}

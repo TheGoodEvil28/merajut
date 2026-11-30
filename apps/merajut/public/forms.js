@@ -3,9 +3,9 @@ const money = new Intl.NumberFormat('id-ID', {
 });
 
 const service = document.querySelector('[data-service-picker]');
-const emailProof = document.querySelector('[data-email-proof]');
-if (emailProof && /^#[a-f0-9]{64}$/.test(location.hash)) {
-  emailProof.value = location.hash.slice(1);
+const linkProof = document.querySelector('[data-email-proof], [data-demo-proof]');
+if (linkProof && /^#[a-f0-9]{64}$/.test(location.hash)) {
+  linkProof.value = location.hash.slice(1);
   history.replaceState(null, '', location.pathname);
 }
 const guestPhoto = document.querySelector('[data-guest-photo]');

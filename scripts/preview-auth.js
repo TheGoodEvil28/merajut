@@ -1,20 +1,18 @@
-function credentials(url, audience) {
-  const username = process.env[`PREVIEW_${audience}_USER`];
-  const password = process.env[`PREVIEW_${audience}_PASSWORD`];
-  if (!username && !password) return null;
-  if (!username || !password || url.protocol !== 'https:' ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-    throw new Error('Preview smoke credentials require a complete login and a loopback HTTPS origin.');
-  }
-  return { username, password };
+function isLoopbackHttps(url) {
+  return url.protocol === 'https:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 }
 
 export function previewBrowserOptions(origin) {
-  const login = credentials(origin, 'APP');
-  return login ? { httpCredentials: { ...login, origin: origin.origin }, ignoreHTTPSErrors: true } : {};
+  // Caddy issues the loopback certificate from a local CA.
+  return isLoopbackHttps(origin) ? { ignoreHTTPSErrors: true } : {};
 }
 
 export function previewMailboxHeaders(origin) {
-  const login = credentials(origin, 'MAIL');
-  return login ? { Authorization: 'Basic ' + Buffer.from(login.username + ':' + login.password).toString('base64') } : {};
+  const username = process.env.PREVIEW_MAIL_USER;
+  const password = process.env.PREVIEW_MAIL_PASSWORD;
+  if (!username && !password) return {};
+  if (!username || !password || !isLoopbackHttps(origin)) {
+    throw new Error('Preview mailbox credentials require a complete login and a loopback HTTPS origin.');
+  }
+  return { Authorization: 'Basic ' + Buffer.from(username + ':' + password).toString('base64') };
 }
