@@ -5,10 +5,11 @@
   <header class="page-heading admin-heading">
     <div><h1><%= business?.name ?? 'Tambah mitra' %></h1>
       <p><%= business?.area ?? 'Minta data calon mitra, lalu simpan profil dan layanan untuk ditinjau.' %></p></div>
-    <% if (business && (business.published || partnerDemo)) { %><div class="actions">
-      <% if (partnerDemo) { %><form action="/pengelola/mitra/kontak-uji/profil/<%= business.id %>" method="post">
+    <% if (business && (business.published || testGroup || partnerDemo)) { %><div class="actions">
+      <% if (testGroup) { %><a class="button" href="#undangan-grup-whatsapp">Undang ke grup WhatsApp</a>
+      <% } else if (partnerDemo) { %><form action="/pengelola/mitra/kontak-uji/profil/<%= business.id %>" method="post">
         <input type="hidden" name="_csrf" value="<%= csrf %>">
-        <button>Undang ke grup uji</button>
+        <button>Simulasi undangan grup uji</button>
       </form><% } %>
       <% if (business.published) { %><a class="button secondary" href="/penjahit/<%= business.slug %>">Lihat profil publik <%- include('icon',{name:'external'}) %></a><% } %>
     </div><% } %>
@@ -16,6 +17,18 @@
   <% if (saved) { %><p class="save-feedback" role="status"><%- include('icon',{name:'check'}) %> Perubahan tercatat.</p><% } %>
   <div class="workflow-layout">
     <div class="stack">
+      <% if (business && testGroup) { %>
+        <section class="card stack" id="undangan-grup-whatsapp">
+          <h2>Undangan grup WhatsApp</h2>
+          <p>Bagikan tautan agar penjahit bisa bergabung ke grup <strong><%= testGroup.name %></strong>.</p>
+          <div class="actions">
+            <a class="button" href="<%= testGroup.link %>" target="_blank" rel="noreferrer">Gabung di WhatsApp <%- include('icon',{name:'external'}) %></a>
+            <span id="tautan-grup-uji-whatsapp" hidden><%= testGroup.link %></span>
+            <button class="secondary" type="button" data-copy="tautan-grup-uji-whatsapp" data-copy-label="Tautan" hidden>Salin tautan undangan</button>
+            <span class="muted" data-copy-status role="status"></span>
+          </div>
+        </section>
+      <% } %>
       <% if (!business) { %>
         <section class="card stack" aria-labelledby="onboarding-title">
           <h2 id="onboarding-title">Minta data lewat WhatsApp</h2>

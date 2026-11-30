@@ -3,7 +3,7 @@ import { one, transaction } from './db.js';
 import { AppError } from './errors.js';
 import { digest } from './identity.js';
 import { id, phone } from './validation.js';
-import { canonicalChat } from './whatsapp-config.js';
+import { canonicalChat, whatsAppGroupInviteLink } from './whatsapp-config.js';
 
 export function partnerPilotSettings(env, dispatch) {
   if (env.PARTNER_PILOT_ENABLED !== '1') return null;
@@ -13,7 +13,7 @@ export function partnerPilotSettings(env, dispatch) {
   const groupLink = env.PILOT_WHATSAPP_GROUP_LINK || '';
   const groupLabel = env.PILOT_WHATSAPP_GROUP_LABEL?.trim() || 'Grup Uji Penjahit';
   if (!number || !sessionId || webhookSecret.length < 32 || groupLabel.length > 80 ||
-      !/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]{10,100}$/.test(groupLink)) {
+      !whatsAppGroupInviteLink.test(groupLink)) {
     throw new Error('The partner pilot requires its own number, session, secret, and WhatsApp group link.');
   }
   if (sessionId === dispatch.sessionId || webhookSecret === dispatch.webhookSecret) {

@@ -19,7 +19,7 @@ import { midtrans } from '../apps/merajut/payments.js';
 import { createServer } from 'node:http';
 import { decideQuote, expireQuotes, issueQuote } from '../apps/merajut/quotes.js';
 import { retentionSweep } from '../apps/merajut/maintenance.js';
-import { dispatchSettings } from '../apps/merajut/whatsapp-config.js';
+import { dispatchSettings, testGroupInvitation } from '../apps/merajut/whatsapp-config.js';
 import { dispatchPanel } from '../apps/merajut/whatsapp-dispatch.js';
 import { mockDispatchGateway, openwaGateway } from '../apps/merajut/whatsapp-gateway.js';
 import { finishDispatch, processDispatch } from '../apps/merajut/whatsapp-worker.js';
@@ -175,6 +175,38 @@ test('a partner profile opens its own repeatable demo invitation without copying
   assert.ok(inbox.includes('Penjahit uji') && !inbox.includes('Jahit Rina') && !inbox.includes(published.whatsapp));
   await participant.request('/mitra/demo/terima',{body:{}});
   assert.notEqual((await admin.request(publishedAction,{body:{},status:201})).id,first.id);
+});
+
+test('the configured WhatsApp group link is visible on the admin partner profile only', async t => {
+  const { pool } = await isolatedDatabase(t);
+  await migrate(pool);
+  const password = token();
+  await seed(pool,password);
+  const { rows:[partner] } = await pool.query("SELECT id FROM businesses WHERE slug='jahit-rina'");
+  const link = 'https://chat.whatsapp.com/merajut-fixture-test';
+  const testGroup = testGroupInvitation({PARTNER_TEST_GROUP_LINK:link,PARTNER_TEST_GROUP_LABEL:'Test'});
+  for (const unsafe of ['https://chat.whatsapp.com.example.test/merajut-fixture-test', 'https://chat.whatsapp.com/merajut-fixture-test?next=unsafe']) {
+    assert.throws(() => testGroupInvitation({PARTNER_TEST_GROUP_LINK:unsafe}),/valid WhatsApp group invitation link/);
+  }
+  const base = await serve(t,pool,{testGroup,demo:true});
+  const guest = browserClient(base);
+  const tailor = browserClient(base);
+  const admin = browserClient(base);
+  for (const client of [admin,tailor,guest]) await client.request('/api/v1/session');
+  await tailor.request('/api/v1/session',{body:{email:seedEmails.provider,password}});
+  await admin.request('/api/v1/session',{body:{email:seedEmails.operator,password}});
+  const profile = '/pengelola/mitra/'+partner.id;
+  for (const publicPath of ['/','/penjahit/jahit-rina','/mitra/demo']) {
+    assert.ok(!(await guest.request(publicPath,{raw:true})).includes(link));
+  }
+  assert.ok(!(await guest.request(profile,{raw:true,status:302})).includes(link));
+  assert.ok(!(await tailor.request(profile,{raw:true,status:403})).includes(link));
+  const html = await admin.request(profile,{raw:true});
+  assert.ok(html.includes(`href="${link}" target="_blank" rel="noreferrer">Gabung di WhatsApp`));
+  assert.match(html,/Salin tautan undangan/);
+  assert.doesNotMatch(html,/Simulasi undangan grup uji/);
+  assert.ok(!(await admin.request('/pengelola/mitra/baru',{raw:true})).includes(link));
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM partner_demo_contacts')).rows[0].count,0);
 });
 
 test('pilot invitations require WhatsApp proof, the original session, and current admin approval', async t => {

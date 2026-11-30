@@ -2,6 +2,21 @@
 
 Update this guide with every change. Record the affected roles, prerequisites, steps, expected results, verification method, and any unverified behavior.
 
+## Gabung ke grup Test di WhatsApp · 30 November 2026 UTC
+
+Siapkan akun operator pengelola dan profil mitra. Gunakan tautan fixture di Compose QA terpisah, serta `PARTNER_TEST_GROUP_LINK` dan `PARTNER_TEST_GROUP_LABEL` dari grup **Test** di konfigurasi privat preview. Simulasi grup RFC 0005 dinonaktifkan di preview ini. [Konfigurasi tautan](../README.md#share-the-whatsapp-test-group)
+
+| Peran | Langkah | Hasil yang diharapkan |
+| --- | --- | --- |
+| Admin | Dari **Mitra → Kelola**, pilih **Undang ke grup WhatsApp**. Pilih **Gabung di WhatsApp** atau **Salin tautan undangan**. | Halaman menunjukkan grup **Test**. Kedua aksi memakai tautan WhatsApp yang sama. Aksi membuka WhatsApp di tab baru. |
+| Peserta | Buka tautan yang dibagikan admin. Di handset yang disiapkan untuk uji, pilih bergabung atau ajukan bergabung sesuai pengaturan grup. | WhatsApp menampilkan grup **Test**. Peserta dapat mengikuti alur bergabung di WhatsApp. |
+| Tamu dan penjahit | Buka profil publik dan coba akses URL profil admin. | Profil publik tidak memuat tautan grup. Akses dashboard memerlukan hak operator pengelola. |
+| Pelanggan dan penjahit | Ulangi smoke test katalog, permintaan, penawaran, fitting, pembayaran demo, serah terima, dan pengalihan percakapan simulasi pada QA. | Pekerjaan dan riwayat tampil sesuai hak akses. |
+
+**Hasil uji.** Validasi Compose, pemeriksaan sintaks, `git diff --check`, 32 uji integrasi, dan tiga regresi Chromium lulus. Uji browser pada QA dengan tautan fixture dan pada preview publik memeriksa tombol gabung, salin tautan, navigasi WhatsApp, dan pembatasan halaman admin. Navigasi browser ke tujuan eksternal dicegat agar pengujian tidak menambah anggota grup. OpenWA mengembalikan `200` untuk tautan grup **Test** dan pratinjau undangannya. URL undangan WhatsApp mengembalikan `200` ketika dibuka terpisah.
+
+**Preview terpasang.** Web dan worker memakai `merajut-preview:whatsapp-test-group-20261130`. Katalog dan readiness publik mengembalikan `200`. Simulasi grup RFC 0005 dan callback publik mengembalikan `404`. Kedua alias callback internal merespons `200`, dan kotak masuk QA tetap meminta autentikasi. Langkah bergabung dari handset belum diuji.
+
 ## Undangan grup uji dari profil mitra · 30 November 2026 UTC
 
 Untuk QA, jalankan Compose dengan migrasi `016_partner_profile_demo_invites.sql`, `PARTNER_DEMO_ENABLED=1`, web dan worker aktif, dan akun operator dari seed sintetis. Gunakan dua profil browser serta mitra uji **Jahit Rina**. Di preview publik, gunakan tautan HTTPS dan akun operator Merajut. [Cara mencoba](../README.md#try-simulated-group-invitations)

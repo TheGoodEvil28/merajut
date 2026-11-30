@@ -1,6 +1,6 @@
 # RFC-0005 Simulasi kontak WhatsApp dan undangan grup uji Merajut
 
-**Status** Simulasi dan undangan pilot via web diimplementasikan · **Tanggal** 30 November 2026 UTC
+**Status** Tautan grup WhatsApp, simulasi lokal, dan undangan pilot via web diimplementasikan · **Tanggal** 30 November 2026 UTC
 
 ## 1. Tujuan
 
@@ -12,6 +12,7 @@ Saat ini **Mitra penjahit → Tambah mitra → Minta data lewat WhatsApp** menyi
 
 | Lingkungan | Alur peserta | Pengiriman |
 | --- | --- | --- |
+| Preview dengan grup WhatsApp | Admin membuka profil mitra dan menyalin tautan grup **Test**. Peserta membuka tautan langsung di WhatsApp. | Gunakan tautan grup yang ditetapkan di konfigurasi privat. Pengaturan keanggotaan mengikuti grup WhatsApp. |
 | Demo publik | Pengunjung memilih **Coba sebagai penjahit** dan langsung mendapat sesi dengan kontak sintetis. Admin dapat memasangkan sesi peserta dengan kontak demo lewat tautan personal sekali pakai. | Simulator menaruh undangan di kotak masuk browser peserta. Peserta memilih **Terima undangan** dan melihat grup ujinya. |
 | Pilot terbatas | Penjahit yang ingin ikut memilih **Daftar pilot**, memasukkan nomor sendiri, memberi persetujuan khusus untuk undangan, dan membuktikan kepemilikan nomor. | Opsi utama ialah membuka tautan grup dari halaman pilot terverifikasi setelah admin menyetujui undangan. Jika peserta memilih WhatsApp dan pengirimannya sudah tersedia, admin mengirim tautan ke chat pribadi dari dashboard. |
 
@@ -19,7 +20,7 @@ Demo menyediakan kontak sintetis siap pakai agar pengunjung bisa mencoba dari sa
 
 ## 3. Alur simulasi dari dashboard
 
-1. Admin bisa membuka **Mitra penjahit → Kelola mitra → Undang ke grup uji**. Merajut menyiapkan penerima sintetis dan mengaitkan undangan dengan profil yang dipilih. Admin juga bisa membuka **Kontak uji → Tambah kontak** untuk membuat penerima sintetis terpisah. Nama yang sama mengarah ke kontak aktif tanpa profil yang sudah dimiliki admin.
+1. Pada lingkungan simulasi tanpa tautan WhatsApp, admin bisa membuka **Mitra penjahit → Kelola mitra → Simulasi undangan grup uji**. Merajut menyiapkan penerima sintetis dan mengaitkan undangan dengan profil yang dipilih. Admin juga bisa membuka **Kontak uji → Tambah kontak** untuk membuat penerima sintetis terpisah. Nama yang sama mengarah ke kontak aktif tanpa profil yang sudah dimiliki admin.
 2. Admin memilih kontak, membuka **Undang ke grup uji**, meninjau penerima dan isi pesan, lalu menekan **Kirim undangan simulasi**. Nama grup berasal dari konfigurasi demo. Pada skenario dua peserta, admin menyalin tautan akses peserta untuk dibagikan melalui kanal yang sudah dipakai untuk mengundang penguji.
 3. Penjahit membuka **Undangan simulasi** dan memilih **Terima undangan**. Merajut mencatat penerimaan dan menampilkan keanggotaan grup sintetis di kedua layar. Satu tautan menautkan satu sesi peserta, sementara akses ke grup ditentukan oleh sesi tersebut setelah penautan.
 

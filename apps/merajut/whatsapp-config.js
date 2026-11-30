@@ -1,6 +1,18 @@
 import { isFixtureEnvironment } from './environment.js';
 import { id } from './validation.js';
 
+export const whatsAppGroupInviteLink = /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]{10,100}$/;
+
+export function testGroupInvitation(env = process.env) {
+  const link = env.PARTNER_TEST_GROUP_LINK?.trim();
+  if (!link) return null;
+  const name = env.PARTNER_TEST_GROUP_LABEL?.trim() || 'Grup Uji Penjahit';
+  if (!whatsAppGroupInviteLink.test(link) || name.length > 80) {
+    throw new Error('Configure a valid WhatsApp group invitation link and label.');
+  }
+  return { link, name };
+}
+
 export function dispatchSettings(env = process.env, { worker = false } = {}) {
   const mode = env.DISPATCH_WHATSAPP_MODE || 'disabled';
   if (!['disabled','mock','openwa'].includes(mode)) throw new Error('Invalid DISPATCH_WHATSAPP_MODE.');

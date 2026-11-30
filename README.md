@@ -42,10 +42,14 @@ To contact a prospective tailor, open **Mitra penjahit → Tambah mitra → Mint
 Start and seed Merajut using [Start locally](#start-locally). The demo comes enabled in the Compose stack. Keep the web and worker services running.
 
 1. **Tailor demo.** Open the marketplace in a fresh browser. Under **Punya usaha jahit?**, choose **Coba sebagai penjahit → Mulai simulasi**. If the invitation is queued, use **Periksa undangan**. Choose **Terima undangan** and check **Bergabung dalam simulasi**.
-2. **Admin demo.** Sign in as `operator@merajut.test` with your local `DEMO_PASSWORD`. Open **Mitra**, select **Kelola** on a partner, and choose **Undang ke grup uji**. The preview uses a synthetic recipient. To test with a standalone contact, open **Mitra → Kontak uji → Simpan kontak uji** instead. Review the invitation and choose **Kirim undangan simulasi**.
+2. **Admin demo.** Sign in as `operator@merajut.test` with your local `DEMO_PASSWORD`. Open **Mitra → Kontak uji**, save an example contact, then choose **Kirim undangan simulasi**. If the environment has no WhatsApp test group link configured, **Simulasi undangan grup uji** is also available on a partner profile.
 3. **Second browser.** Select **Buat tautan peserta** and copy the link to a separate browser profile. Choose **Buka undangan → Terima undangan** there. Reload the admin view to check **Bergabung dalam simulasi**. The link can be confirmed once and expires within one hour. Demo contacts expire after 24 hours.
 
 The demo uses synthetic contacts and delivers to a browser inbox. Set `PARTNER_DEMO_ENABLED=0` to hide it. [RFC 0005 test steps](docs/TEST-RUN-GUIDEBOOK.md#rfc-0005-simulasi-kontak-dan-undangan-grup-uji--30-november-2026-utc)
+
+### Share the WhatsApp test group
+
+Set `PARTNER_TEST_GROUP_LINK` to the designated group's `https://chat.whatsapp.com/…` invite in private deployment configuration. Use `PARTNER_TEST_GROUP_LABEL` for its name. On the admin's partner profile, choose **Undang ke grup WhatsApp**, then **Gabung di WhatsApp** to open the group or **Salin tautan undangan** to share its invite. Recipients can open the shared link directly. WhatsApp handles joining and any approval the group requires. Update the private setting if the group owner rotates the link. [OpenWA group invite links](https://docs.open-wa.org/guides/groups#share-and-rotate-invite-links)
 
 ### Run a separate partner pilot
 

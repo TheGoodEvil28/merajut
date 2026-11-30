@@ -30,7 +30,7 @@ import { orderJourney, orderReference, milestones, fittingLabels, handoverLabels
 import { dispatchContacts, orderComplaint, reassign } from './dispatch.js';
 import { z } from 'zod';
 import * as input from './validation.js';
-import { dispatchSettings } from './whatsapp-config.js';
+import { dispatchSettings, testGroupInvitation } from './whatsapp-config.js';
 import { dispatchPanel, dispatchLabels } from './whatsapp-dispatch.js';
 import { followupLabels } from './whatsapp-followup.js';
 import { verifyDispatchWebhook, recordDispatchWebhook } from './whatsapp-inbox.js';
@@ -90,7 +90,7 @@ function signInDestination(actor, nextPath) {
 
 export function createApp(pool, { origin = 'http://localhost:3100', mode = messagingMode(), payments = paymentSettings(),
   gateway = midtrans(payments), dispatch = dispatchSettings(), demo = partnerDemoEnabled(),
-  pilot = partnerPilotSettings(process.env,dispatch) } = {}) {
+  pilot = partnerPilotSettings(process.env,dispatch), testGroup = testGroupInvitation() } = {}) {
   const app = express();
   messagingMode(mode);
   const expectedOrigin = new URL(origin).origin;
@@ -606,7 +606,7 @@ export function createApp(pool, { origin = 'http://localhost:3100', mode = messa
   const operator = requireUser('operator');
   if (demo) app.use(partnerDemoRouter(pool,{operator,cookie,commonCookie,publicOrigin:expectedOrigin,finish}));
   if (pilot) app.use(partnerPilotRouter(pool,pilot,{participant,operator,finish,sessionValue,cookie,commonCookie}));
-  app.use(operationsRouter(pool,{operator,provider,finish,dispatch}));
+  app.use(operationsRouter(pool,{operator,provider,finish,dispatch,testGroup}));
 
   app.use((req, res, next) => next(new AppError(404, 'NOT_FOUND', 'This page is unavailable.')));
   app.use((error, req, res, next) => {

@@ -66,7 +66,7 @@ function partnerOnboardingMessage(number) {
   ].join('\n');
 }
 
-export function operationsRouter(pool,{operator,provider,finish,dispatch}) {
+export function operationsRouter(pool,{operator,provider,finish,dispatch,testGroup}) {
   const router=Router();
   const access=(req,res,next) => {
     if (!req.actor.manager) throw new AppError(403,'FORBIDDEN','Akses pengelola diperlukan.');
@@ -114,7 +114,7 @@ export function operationsRouter(pool,{operator,provider,finish,dispatch}) {
       && whatsappPermission.verified_group === groupPermission.chat_id
       && whatsappPermission.verified_group_version === groupPermission.version;
     res.render('partner', { title:'Kelola mitra', ...details, whatsappPermission, whatsappApproved,
-      groupMember, groupApproved, dispatchMode:dispatch.mode, saved:req.query.saved==='1' });
+      groupMember, groupApproved, dispatchMode:dispatch.mode, testGroup, saved:req.query.saved==='1' });
   });
   router.get('/pengelola/mitra/:id/ulasan', async (req,res) => {
     const { business } = await partnerDetails(pool, parse(id, req.params.id));
