@@ -2,6 +2,19 @@
 
 Update this guide with every change. Record the affected roles, prerequisites, steps, expected results, verification method, and any unverified behavior.
 
+## Sinkronisasi persetujuan WhatsApp · 30 November 2026 UTC
+
+Gunakan operator pengelola dan mitra sintetis untuk QA. Pada preview OpenWA, siapkan kunci pengiriman operator yang terbatas pada satu sesi dan daftar chat, beserta dua webhook Merajut yang sudah aktif dan bertanda tangan untuk balasan dan tanda terima. Untuk sinkronisasi, pasang `OPENWA_SCOPE_ADMIN_KEY` yang terpisah dan dibatasi jaringan privat. Set `OPENWA_SCOPE_KEY_ID`, `OPENWA_SCOPE_INBOUND_WEBHOOK_ID`, dan `OPENWA_SCOPE_RECEIPT_WEBHOOK_ID` dengan ID sumber daya terkait. Simpan nilai ini di konfigurasi privat dispatch worker. [OpenWA key scoping](https://docs.open-wa.org/guides/authentication) · [OpenWA webhook updates](https://docs.open-wa.org/guides/webhooks)
+
+| Peran | Langkah | Hasil yang diharapkan |
+| --- | --- | --- |
+| Admin | Simpan persetujuan pada **Mitra → Kelola → Persetujuan WhatsApp mitra**. Biarkan identitas alternatif kosong untuk nomor uji yang dapat dicocokkan gateway. Lalu buka pesanan dan konfirmasi pengiriman langsung. | Worker menyelaraskan kunci dan filter callback sebelum mengirim. Gateway dapat memetakan `@lid` dan worker menyimpan pemetaan yang terverifikasi. Persetujuan sendiri tidak mengirim pesan. |
+| Mitra | Balas dengan referensi pesanan yang berlaku. | Balasan dari chat yang disetujui dan cocok dengan pesanan tampil di riwayat. Balasan yang perlu ditinjau tersedia di inbox admin. |
+| Admin dan operator integrasi | Pada QA, cabut persetujuan. Periksa daftar chat dan filter kedua webhook. Ulangi dengan tujuan yang sesuai nomor terbaru. | Chat yang dicabut keluar dari cakupan setelah sinkronisasi. Grup yang dikonfigurasi tetap ada dalam cakupan gateway, dengan pengiriman grup tunduk pada persetujuan terpisah di aplikasi. |
+| Pelanggan dan penjahit | Ulangi tiga smoke test pada database sintetis. | Pengajuan, penawaran, fitting, pembayaran demo, serah terima, dan percakapan simulasi lulus sesuai peran. |
+
+**Hasil uji.** Pemeriksaan sintaks, `git diff --check`, 33 uji integrasi, dan tiga smoke test browser lulus. Uji integrasi menjalankan tindakan persetujuan dan pencabutan dari endpoint admin terhadap gateway fixture dan memeriksa pembaruan kedua webhook. Setelah worker preview diperbarui, nomor yang telah disetujui berpindah dari ditolak (`403`) menjadi dapat dibaca melalui kunci terbatas (`200`). Cakupan kirim, kedua filter webhook, dan pemetaan `@lid` terkonfirmasi. Kedua uji callback OpenWA menerima `204`. Kirim pesan dan balasan dari handset belum diuji pada perubahan ini.
+
 ## Gabung ke grup Test di WhatsApp · 30 November 2026 UTC
 
 Siapkan akun operator pengelola dan profil mitra. Gunakan tautan fixture di Compose QA terpisah, serta `PARTNER_TEST_GROUP_LINK` dan `PARTNER_TEST_GROUP_LABEL` dari grup **Test** di konfigurasi privat preview. Simulasi grup RFC 0005 dinonaktifkan di preview ini. [Konfigurasi tautan](../README.md#share-the-whatsapp-test-group)
@@ -237,7 +250,7 @@ Use the owner's gateway key to register two subscriptions at `http://merajut-dis
 
 #### Adding a partner to the private pilot
 
-1. In **Mitra → Kelola → Persetujuan WhatsApp mitra**, record the partner's direct consent. A maintainer also updates the existing worker key's `allowedChats` in OpenWA while preserving its role, session scope, and prior recipients. If website consent is active and a send fails, check the OpenWA audit log and try a read for the target chat using the worker key. A scope denial returns `403` and appears in Merajut as **Gagal sebelum dikirim**. [OpenWA key scoping](https://docs.open-wa.org/guides/authentication)
+1. In **Mitra → Kelola → Persetujuan WhatsApp mitra**, record the partner's direct consent. The scope synchronizer updates the send key and webhook chat filters when configured. On deployments using manual scope management, a maintainer updates the existing worker key's `allowedChats` and both callback filters. If a send fails, check the OpenWA audit log and try a read for the target chat using the worker key. A scope denial returns `403`. [Consent sync configuration](#sinkronisasi-persetujuan-whatsapp--30-november-2026-utc) · [OpenWA key scoping](https://docs.open-wa.org/guides/authentication)
 2. Check the partner's WhatsApp registration and resolve the Baileys alias with the session's contact endpoints. Verify the alias against the number and record it on the partner permission. Add the canonical chat and verified alias to both webhook chat filters, preserving their other filters. Run both synthetic callback tests and check that the worker's read of the partner chat returns `200`. [OpenWA webhook test](https://docs.open-wa.org/guides/webhooks#test-a-webhook)
 3. Open the request as admin and expand **Koordinasi penjahit → Hubungi mitra**. Check the dispatch history and the active **Konfirmasi kirim** button. A confirmed pre-send failure can be approved again. For **Perlu diperiksa**, reconcile the uncertain attempt against WhatsApp before approving another send.
 

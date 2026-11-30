@@ -10,6 +10,10 @@ services:
     environment:
       OPENWA_BASE_URL: http://openwa:2785
       OPENWA_API_KEY: ${OPENWA_API_KEY:?Set the chat-scoped worker key in private configuration}
+      OPENWA_SCOPE_ADMIN_KEY: ${OPENWA_SCOPE_ADMIN_KEY:-}
+      OPENWA_SCOPE_KEY_ID: ${OPENWA_SCOPE_KEY_ID:-}
+      OPENWA_SCOPE_RECEIPT_WEBHOOK_ID: ${OPENWA_SCOPE_RECEIPT_WEBHOOK_ID:-}
+      OPENWA_SCOPE_INBOUND_WEBHOOK_ID: ${OPENWA_SCOPE_INBOUND_WEBHOOK_ID:-}
 
 networks:
   dispatch:

@@ -24,7 +24,7 @@ async function preflight(pool, job, settings, startAttempt) {
     if (!startAttempt) return true;
     const started = await one(db, `UPDATE whatsapp_dispatches SET attempt_started_at=clock_timestamp()
       WHERE id=$1 AND lease_token=$2 AND lease_until>clock_timestamp() RETURNING id`,[job.id,job.lease_token]);
-    return Boolean(started);
+    return started && {senderAlias:preview.permission?.sender_alias};
   });
 }
 
@@ -74,9 +74,10 @@ export async function processDispatch(pool, settings, gateway) {
     await finishDispatch(pool,job,ready);
     return true;
   }
-  if (!await preflight(pool,job,settings,true)) return true;
+  const attempt = await preflight(pool,job,settings,true);
+  if (!attempt) return true;
   let result;
-  try { result = await gateway.send(job); }
+  try { result = await gateway.send({...job,senderAlias:attempt.senderAlias}); }
   catch { result = {outcome:'review',reason:'GATEWAY_OUTCOME_UNKNOWN'}; }
   await finishDispatch(pool,job,result);
   return true;

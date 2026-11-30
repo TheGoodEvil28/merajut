@@ -24,6 +24,7 @@ import { dispatchPanel } from '../apps/merajut/whatsapp-dispatch.js';
 import { mockDispatchGateway, openwaGateway } from '../apps/merajut/whatsapp-gateway.js';
 import { finishDispatch, processDispatch } from '../apps/merajut/whatsapp-worker.js';
 import { processDispatchInbox } from '../apps/merajut/whatsapp-inbox.js';
+import { openwaScopeSettings, openwaScopeSynchronizer } from '../apps/merajut/whatsapp-scope.js';
 import { deliverDemoInvitation } from '../apps/merajut/partner-demo.js';
 import { partnerPilotSettings } from '../apps/merajut/partner-pilot.js';
 
@@ -80,6 +81,81 @@ async function serve(t,pool,options) {
   t.after(() => new Promise(resolve=>server.close(resolve)));
   return base;
 }
+
+test('website WhatsApp consent synchronizes the scoped send key and signed callback filters', async t => {
+  const { pool } = await isolatedDatabase(t);
+  await migrate(pool);
+  const password = token();
+  await seed(pool,password);
+  const number = '6281200000165';
+  const chat = number+'@c.us';
+  const alias = '1234567890165@lid';
+  const group = '120000000002@g.us';
+  const session = randomUUID();
+  const keyId = randomUUID();
+  const receiptId = randomUUID();
+  const inboundId = randomUUID();
+  const sendKey = 'owa_k1_'+token();
+  const scopeKey = token();
+  const sessionPath = '/api/sessions/'+session;
+  const keyPath = '/api/auth/api-keys/'+keyId;
+  const receiptPath = sessionPath+'/webhooks/'+receiptId;
+  const inboundPath = sessionPath+'/webhooks/'+inboundId;
+  const url = 'http://merajut-dispatch-callback:3100/webhooks/openwa';
+  const typeFilter = {field:'type',operator:'is',value:['text']};
+  const makeHook = (events, extra = []) => ({sessionId:session,url,active:true,events,
+    filters:{conditions:[{field:'chatId',operator:'is',value:[group]},...extra]}});
+  const resources = new Map([
+    [keyPath,{role:'operator',keyPrefix:sendKey.slice(0,12),allowedSessions:[session],allowedChats:[group]}],
+    [receiptPath,makeHook(['message.ack','message.failed'])],
+    [inboundPath,makeHook(['message.received'],[typeFilter,{field:'fromMe',operator:'is',value:false}])],
+    [sessionPath+'/contacts/'+number+'/lid',{number,lid:alias}]
+  ]);
+  const writes = [];
+  const gateway = createServer(async (req,res) => {
+    if (req.headers['x-api-key'] !== scopeKey || !resources.has(req.url)) return res.writeHead(403).end();
+    if (req.method === 'PUT') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const change = JSON.parse(Buffer.concat(chunks).toString());
+      writes.push(req.url);
+      Object.assign(resources.get(req.url),change);
+    }
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(resources.get(req.url)));
+  });
+  gateway.listen(0,'127.0.0.1');
+  await once(gateway,'listening');
+  t.after(() => new Promise(resolve => gateway.close(resolve)));
+  const settings = dispatchSettings({DISPATCH_WHATSAPP_MODE:'openwa',OPENWA_SESSION_ID:session,
+    OPENWA_GROUP_CHAT_ID:group,OPENWA_WEBHOOK_SECRET:token(),OPENWA_API_KEY:sendKey,
+    OPENWA_BASE_URL:'http://127.0.0.1:'+gateway.address().port},{worker:true});
+  const scope = openwaScopeSettings({OPENWA_SCOPE_ADMIN_KEY:scopeKey,OPENWA_SCOPE_KEY_ID:keyId,
+    OPENWA_SCOPE_RECEIPT_WEBHOOK_ID:receiptId,OPENWA_SCOPE_INBOUND_WEBHOOK_ID:inboundId},settings);
+  const sync = openwaScopeSynchronizer(pool,settings,scope);
+  const { rows:[business] } = await pool.query("UPDATE businesses SET whatsapp=$1 WHERE slug='jahit-rina' RETURNING id",[number]);
+  const base = await serve(t,pool,{dispatch:settings});
+  const admin = browserClient(base);
+  await admin.request('/api/v1/session');
+  await admin.request('/api/v1/session',{body:{email:seedEmails.operator,password}});
+  const permissionPath = '/api/v1/management/partners/'+business.id+'/whatsapp-permission';
+  await sync();
+  assert.equal(writes.length,0);
+  await admin.request(permissionPath,{body:{action:'grant',version:0,evidence:'Izin mitra uji',confirmed:'yes'}});
+  await sync();
+  assert.deepEqual(resources.get(keyPath).allowedChats,[group,alias,chat].sort());
+  for (const path of [receiptPath,inboundPath]) {
+    assert.deepEqual(resources.get(path).filters.conditions[0].value,[group,alias,chat,number+'@s.whatsapp.net'].sort());
+  }
+  assert.deepEqual(resources.get(inboundPath).filters.conditions[1],typeFilter);
+  const permission = (await pool.query('SELECT sender_alias,version FROM whatsapp_dispatch_permissions WHERE business_id=$1',[business.id])).rows[0];
+  assert.deepEqual(permission,{sender_alias:alias,version:1});
+  await sync();
+  assert.equal(writes.length,3);
+  await admin.request(permissionPath,{body:{action:'revoke',version:1,evidence:'Izin uji dicabut'}});
+  await sync();
+  assert.deepEqual(resources.get(keyPath).allowedChats,[group]);
+  assert.deepEqual(resources.get(inboundPath).filters.conditions[0].value,[group]);
+});
 
 test('partner demo isolates participants and delivers a single invitation from the admin dashboard', async t => {
   const { pool } = await isolatedDatabase(t);

@@ -33,11 +33,13 @@ export function openwaGateway(settings) {
         if (['IDEMPOTENCY_OUTCOME_UNKNOWN','IDEMPOTENCY_KEY_IN_PROGRESS'].includes(code)) {
           return {outcome:'review',reason:code};
         }
-        const messageId = providerMessageId(result.body?.messageId,job.recipient);
+        const messageId = providerMessageId(result.body?.messageId,job.recipient)
+          || (job.senderAlias && providerMessageId(result.body?.messageId,job.senderAlias));
         if (result.status === 201 && messageId) return {outcome:'sent',messageId};
         if (result.status === 429 && code === 'SEND_PACING_LIMITED') {
           return {outcome:'retry',reason:code,retryAfter:Math.max(result.retryAfter,Number(result.body.retryAfterSeconds) || 0)};
         }
+        if (result.status === 403 && settings.scopeSync) return {outcome:'retry',reason:'GATEWAY_SCOPE_PENDING'};
         if ([401,403,404].includes(result.status)) return {outcome:'failed',reason:'GATEWAY_ACCESS_REFUSED'};
         // DTO validation is a known pre-send rejection. Other 400/409/5xx bodies can follow egress.
         if (result.status === 400 && Array.isArray(result.body?.message) && result.body?.error === 'Bad Request') {

@@ -113,6 +113,8 @@ In the loopback example, open the app at `https://localhost:3170` and the mailbo
 
 Open a managed request and expand **Koordinasi penjahit → Kirim ke grup** or **Hubungi mitra**. Review the destination and message, then select **Konfirmasi kirim**. Record partner consent under **Kelola mitra** and group consent under **Operasional → Pengiriman WhatsApp**. A matched reply appears under **Riwayat WhatsApp**. The **Balasan WhatsApp** inbox holds replies and receipts that need review. Use the existing availability and quote controls to continue the order. [Dispatch setup and checks](docs/TEST-RUN-GUIDEBOOK.md#rfc-0004-whatsapp-dispatch--27-november-2026-utc)
 
+With consent synchronization configured, saving or revoking consent also updates the gateway send key and callback filters. The private worker resolves WhatsApp privacy IDs when available. Use the order's confirmation control to send each message. [Consent sync configuration](docs/TEST-RUN-GUIDEBOOK.md#sinkronisasi-persetujuan-whatsapp--30-november-2026-utc)
+
 ## Demo inbound intake and handoff
 
 1. Sign in as `customer2@merajut.test` and open **Pesanan Saya → Simulasi WhatsApp**. Send a message, choose **Ruang Jahit Dewi · Perbaikan jahitan lepas** (**Seam repair** on older seeds), and submit **Detail jahitan**.
